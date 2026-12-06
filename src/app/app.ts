@@ -1,5 +1,6 @@
 import { Hono, type Handler, type MiddlewareHandler } from 'hono';
 import { requireAdmin } from './auth/admin';
+import { apiKeyRateLimit, requireApiKey } from './auth/apiKey';
 import { requireUser } from './auth/cognito';
 import { goalsHistoryRoutes } from './goals/history';
 import { uploadRoutes } from './uploads/routes';
@@ -18,6 +19,8 @@ import type { AppEnv } from './types';
 export interface FeatureRoute {
   basePath: string;
   app: Hono<AppEnv>;
+  /** `apiKey`: add-on routes, authenticated by API key and not by Cognito; the read-only guard does not apply, the route answers the plan itself. Default `user`. */
+  auth?: 'user' | 'apiKey';
 }
 
 export interface AppOptions {
@@ -61,8 +64,8 @@ export function createApp({ featureRoutes = [] }: AppOptions = {}): Hono<AppEnv>
   app.use('/v1/billing/*', ...signedIn());
   app.route('/v1', billingRoutes);
 
-  for (const { basePath, app: feature } of featureRoutes) {
-    app.use(`/v1${basePath}/*`, ...signedIn());
+  for (const { basePath, app: feature, auth } of featureRoutes) {
+    app.use(`/v1${basePath}/*`, ...(auth === 'apiKey' ? [requireApiKey('ingest'), apiKeyRateLimit(), withEntitlements()] : signedIn()));
     app.route(`/v1${basePath}`, feature);
   }
 

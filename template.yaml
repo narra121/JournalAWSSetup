@@ -138,6 +138,11 @@ Parameters:
     Type: String
     Default: ""
     Description: Dev only. Prod Cognito app client id accepted by the LegacyExtract function.
+  IngestBackfillDone:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Set to true once scripts/backfill-ingest-ledger.mjs has run for this stage; until then imports also read the old idempotency index.
 
 Conditions:
   HasGoogleAuth: !Not [!Equals [!Ref GoogleClientId, ""]]
@@ -698,6 +703,55 @@ Resources:
         - AttributeName: sk
           KeyType: RANGE
 
+  IngestTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub Ingest-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: key
+          KeyType: RANGE
+
+  ApiKeysTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub ApiKeys-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: keyHash
+          AttributeType: S
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: createdAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: keyHash
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: user-keys-gsi
+          KeySchema:
+            - AttributeName: userId
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
   UsageTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
@@ -797,6 +851,9 @@ Resources:
                   - !GetAtt SubscriptionsTable.Arn
                   - !GetAtt AiDataTable.Arn
                   - !GetAtt UsageTable.Arn
+                  - !GetAtt IngestTable.Arn
+                  - !GetAtt ApiKeysTable.Arn
+                  - !Sub "${ApiKeysTable.Arn}/index/*"
               - Sid: Buckets
                 Effect: Allow
                 Action:
@@ -886,6 +943,9 @@ Resources:
           SUBSCRIPTIONS_TABLE: !Ref SubscriptionsTable
           AI_DATA_TABLE: !Ref AiDataTable
           USAGE_TABLE: !Ref UsageTable
+          INGEST_TABLE: !Ref IngestTable
+          API_KEYS_TABLE: !Ref ApiKeysTable
+          INGEST_BACKFILL_DONE: !Ref IngestBackfillDone
           IMAGES_BUCKET: !Ref ImagesBucket
           ERROR_REPORTS_BUCKET: !Ref ErrorReportsBucket
           USER_POOL_ID: !Ref UserPool

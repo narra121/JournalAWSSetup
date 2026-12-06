@@ -11,7 +11,7 @@ function nth(headers: string[], name: string, n = 0): number {
   return -1;
 }
 
-function contractSize(symbol: string): number | undefined {
+export function contractSize(symbol: string): number | undefined {
   const s = symbol.toUpperCase();
   if (s.startsWith('XAU')) return 100;
   if (s.startsWith('XAG')) return 5000;

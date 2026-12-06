@@ -39,6 +39,7 @@ Per route, by auth group (`AuthGroup` in `src/app/routes.ts`):
 |---|---|
 | `public` | none (`POST /v1/errors/report` adds `optionalUser`) |
 | `admin` | `requireAdmin` (`src/app/auth/admin.ts`) |
+| `apiKey` (`FeatureRoute.auth: 'apiKey'`, only `/v1/ingest`) | `requireApiKey('ingest')` (`src/app/auth/apiKey.ts`; `Authorization: Bearer tq_live_...` or `X-Api-Key`, sha256 lookup in `ApiKeys`; every rejection is 401 `INVALID_API_KEY`) -> `apiKeyRateLimit()` (60 requests a minute per key) -> `withEntitlements` -> handler. No `readOnlyGuard`: a lapsed plan answers 402 `PLAN_REQUIRED` from the route. |
 | `cognito` | `signedIn()` in `app.ts` = `requireUser` (`src/app/auth/cognito.ts`) -> `userRateLimit` (`src/app/http/rate-limit.ts`) -> `withEntitlements` -> `readOnlyGuard` (both in `src/app/billing/middleware.ts`) |
 
 After that, a route's own `extra` middleware runs (`metered(feature)` for AI quotas, `advancedAnalyticsGate` for `GET /v1/stats`), then the handler.
@@ -49,7 +50,7 @@ After that, a route's own `extra` middleware runs (`metered(feature)` for AI quo
 |---|---|---|
 | `LEGACY_ROUTES` table (method, path in API Gateway notation, auth group, handler, optional `extra`) | `src/app/routes.ts` | Handlers under `src/handlers/<route>/app.ts`: trades, accounts, goals, rules, options, user, auth, subscriptions, payments webhook, images, admin. |
 | `app.route('/v1', ...)` and `app.use(path, ...signedIn())` | `src/app/app.ts` | App modules under `src/app/<module>/routes.ts`: account (`src/app/account`), billing and `/me` (`src/app/billing`), goals history (`src/app/goals`), uploads (`src/app/uploads`), journal (`src/app/journal`). |
-| `featureRoutes` array | `src/features/index.ts` | Feature sub-apps mounted at `/v1<basePath>` behind `signedIn()`: import, insights (with focus), chat, reports, analysis. |
+| `featureRoutes` array | `src/features/index.ts` | Feature sub-apps mounted at `/v1<basePath>` behind `signedIn()`: import, insights (with focus), chat, reports, analysis, sync (`/sync`, signed-in) and ingest (`/ingest`, API key). |
 
 The adapter (`src/app/http/adapter.ts`) lets a `src/handlers/*` function run unchanged: `lambdaRoute` builds an API Gateway HTTP API v2 event from the Hono request (`toApiGatewayEvent`: lower-cased headers, `pathParameters` from the route, text bodies as strings and other bodies base64, verified claims placed in `requestContext.authorizer.jwt.claims`), calls the handler, and `fromLambdaResult` turns the `{ statusCode, headers, body }` result back into a response.
 
@@ -139,11 +140,13 @@ Physical name = `<Table>-<StageName>` (Trades: `Trades-<StageName>-<ApiVersion>`
 | `SavedOptionsTable` | `SAVED_OPTIONS_TABLE` | `userId` | | Saved symbols, setups and other dropdown values | options handlers, `update-stats` |
 | `SubscriptionsTable` | `SUBSCRIPTIONS_TABLE` | `userId` | | Plan state: trial dates, Stripe ids and status, `plansVersion`, e-mail markers | `src/app/billing/*`, Stripe handlers, `lifecycle-emails`, admin handlers |
 | `AiDataTable` | `AI_DATA_TABLE` | `userId` / `sk` | | Rows by sort-key prefix: `INSIGHT#`, `CHAT#`, `MSG#`, `IMPORT#` (features) and `DAYNOTE#` (journal) | `src/features/store.ts`, `src/app/journal/routes.ts` |
+| `IngestTable` | `INGEST_TABLE` | `userId` / `key` | | The sync ledger: `imp\|...` and `fill\|...` dedup keys (state `active`, `deleted`, `discarded`; owner `tradeId`; channel), `CONN#<ref>` broker connections, `HELD#<id>` trades awaiting a decision, `OPENFILL#...` fills of a position still open | `src/features/sync/ledger.ts` (`saveKeyed`, `setKeysState`), `connections.ts`, `held.ts`, `ingestFills.ts`, `src/shared/softDelete.ts`, bulk import in `create-trade`, account purge |
+| `ApiKeysTable` | `API_KEYS_TABLE` | `keyHash` | GSI `user-keys-gsi` (`userId`, `createdAt`, all attributes) | Sync API keys: sha256 hash, last four characters, name, `revokedAt`, `lastUsedAt` (written at most every 5 minutes); the secret is shown once and never stored | `src/features/sync/keys.ts`, `src/app/auth/apiKey.ts`, account purge |
 | `UsageTable` | `USAGE_TABLE` | `userId` / `sk` = `<YYYY-MM>#<feature>` | TTL `ttl` | Monthly quota counters | `src/app/billing/quota.ts` |
 
 The account also holds `InsightsCache-*` tables; they are not in `template.yaml` and no file in this repo references them.
 
-Both Lambda roles list their tables in `template.yaml`: `ApiFunctionRole` (all eleven) and the `EventFunction` policy (all except `Goals` and `AuthRateLimit`).
+Both Lambda roles list their tables in `template.yaml`: `ApiFunctionRole` (all thirteen) and the `EventFunction` policy (all except `Goals`, `AuthRateLimit`, `Ingest` and `ApiKeys`).
 
 ### S3
 
@@ -205,6 +208,7 @@ No secret value is stored in this repo or in `template.yaml`. The template passe
 | Goals and rules | `src/handlers/create-goal`, `update-goal`, `get-goals-progress`, `create-rule`, `update-rule`, `delete-rule`, `list-rules`, `get-rules-goals`; history in `src/app/goals/history.ts` | Progress is computed from `DailyStats`, not from trades. |
 | Journal day notes | `src/app/journal/routes.ts` | Stored in `AiData` under `DAYNOTE#<date>#<scope>`. |
 | Import (broker files) | `src/features/import/` | Parsers in `parsers/` are listed in `registry.ts` (`PARSERS`); `detect.ts` picks one. Zerodha, Upstox, Angel One and Groww are `makeFillParser` configs in `parsers/fills.ts` whose fills `roundtrip.ts` pairs FIFO; MT4/MT5 are in `parsers/mt.ts`; Dhan's Global Transaction Report (daily buy and sell totals per contract) is in `parsers/dhan.ts`. `service.ts` turns rows into trades (`computePnl` from `src/features/pnl`): charges listed in the file are kept (`chargesEstimated: false`), otherwise they are estimated (`charges/india.ts`). `xlsx.ts` reads UTF-8 and UTF-16 sheet parts. The fixtures are written by `fixtures/generate.mjs` in the brokers' real export layouts. The parse route consumes the `broker_import` quota. |
+| Sync (add-on ingest) | `src/features/sync/` | `ingestRoutes.ts` (`/v1/ingest/heartbeat`, `/trades`, API key) and `syncRoutes.ts` + `keysRoutes.ts` (`/v1/sync/*`, signed-in). Closed trades go through `ingestClosed.ts`, fills through `ingestFills.ts` (pairing by `buildEpisodes`, orphan and overlap holds, broker-plan charge estimate), both ending in `saveKeyed`: the trade and its ledger keys are one DynamoDB transaction, so two writers of one key create one trade. File import and delete/restore use the same ledger; the old `user-idempotency-gsi` is read only while `IngestBackfillDone` is not `true` (`scripts/backfill-ingest-ledger.mjs` fills the ledger from existing trades). |
 | P&L engine | `src/features/pnl/index.ts` | Same algorithm as the frontend's `TradeFlow/src/lib/pnl`; both test against the same `vectors.json`. |
 | Analysis | `src/features/analysis/` | `GET /v1/analysis`, what-if and query routes; no AI call. |
 | Insights, focus, chat | `src/features/insights/`, `focus/`, `chat/` | Store in `AiData` through `src/features/store.ts`. Insights use the `ai_insight` quota, chat `ai_chat`. |

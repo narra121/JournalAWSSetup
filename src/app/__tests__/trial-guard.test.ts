@@ -94,7 +94,7 @@ const { featureRoutes } = await import('../../features/index');
 const { LEGACY_ROUTES, toHonoPath } = await import('../routes');
 
 /** The real feature paths and methods, each answered by a stub. */
-const stubFeatures = featureRoutes.map(({ basePath, app }) => {
+const stubFeatures = featureRoutes.map(({ basePath, app, auth }) => {
   const s = new Hono<AppEnv>();
   for (const r of app.routes) {
     if (r.method === 'ALL') continue;
@@ -103,7 +103,7 @@ const stubFeatures = featureRoutes.map(({ basePath, app }) => {
       return c.json({ success: true, data: {} });
     });
   }
-  return { basePath, app: s };
+  return { basePath, app: s, auth };
 });
 const app = createApp({ featureRoutes: stubFeatures });
 
@@ -111,7 +111,7 @@ const unsafe = (m: string) => !['GET', 'HEAD', 'OPTIONS', 'ALL'].includes(m);
 const legacyKey = (r: { method: string; path: string }) => `${r.method} ${toHonoPath(r.path)}`;
 const publicOrAdmin = new Set(LEGACY_ROUTES.filter((r) => r.auth !== 'cognito').map(legacyKey));
 /** Every write route a signed-in user can call: legacy cognito routes, the native routes and the feature apps. */
-const writes = [...new Set(app.routes.filter((r) => unsafe(r.method)).map((r) => `${r.method} ${r.path}`))].filter((k) => !publicOrAdmin.has(k));
+const writes = [...new Set(app.routes.filter((r) => unsafe(r.method)).map((r) => `${r.method} ${r.path}`))].filter((k) => !publicOrAdmin.has(k) && !k.includes(' /v1/ingest/'));
 
 const GUARDED = [
   'POST /v1/accounts', 'DELETE /v1/accounts/:accountId', 'PUT /v1/accounts/:accountId', 'PATCH /v1/accounts/:accountId/status',
@@ -123,6 +123,8 @@ const GUARDED = [
   'POST /v1/import/parse', 'POST /v1/insights/generate', 'PUT /v1/insights/settings', 'POST /v1/insights/:id/feedback',
   'PUT /v1/insights/focus', 'DELETE /v1/insights/focus',
   'POST /v1/chat/sessions', 'DELETE /v1/chat/sessions/:id', 'POST /v1/chat/sessions/:id/messages',
+  'POST /v1/sync/keys', 'DELETE /v1/sync/keys/:keyId', 'POST /v1/sync/connections/:ref/bind', 'POST /v1/sync/connections/:ref/ignore',
+  'POST /v1/sync/connections/:ref/disconnect', 'POST /v1/sync/connections/:ref/backfill', 'POST /v1/sync/held/:heldId/keep', 'POST /v1/sync/held/:heldId/discard',
 ];
 const EXEMPT = [
   'DELETE /v1/subscriptions', 'PATCH /v1/subscriptions', 'POST /v1/subscriptions', 'PUT /v1/subscriptions', 'PUT /v1/user/notifications',

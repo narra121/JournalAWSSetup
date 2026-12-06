@@ -1,7 +1,7 @@
 import type { Row } from './csv';
 
 export type AssetClass = 'stock' | 'forex' | 'futures' | 'options' | 'crypto' | 'cfd' | 'commodity';
-export type SourceId = 'zerodha' | 'zerodha_pnl' | 'dhan' | 'upstox' | 'angelone' | 'groww' | 'mt4' | 'mt5' | 'generic_csv';
+export type SourceId = 'zerodha' | 'zerodha_pnl' | 'dhan' | 'upstox' | 'angelone' | 'groww' | 'mt4' | 'mt5' | 'ctrader' | 'quantower' | 'ninjatrader' | 'generic_csv';
 export type BrokerPlan = 'zerodha' | 'dhan' | 'upstox' | 'angelone' | 'groww';
 
 /** Instrument fields shared by fills and trades (CONTRACT ยง6 names). */
@@ -79,6 +79,12 @@ export interface NormalizedTrade {
   fills?: number;
   /** Response-only: already imported into the requested account. */
   duplicate?: boolean;
+  /** Response-only (fills sources, with an account): ledger keys of the fills; sent back on save (CONTRACT ง7). */
+  fillKeys?: string[];
+  /** Response-only: the ledger holds this trade as deleted or discarded. */
+  deletedEarlier?: true;
+  /** Response-only: tradeId of a live trade in the account that looks like this one (CONTRACT ง4 possible duplicate). */
+  possibleDuplicateOf?: string;
 }
 
 /** A broker row that is already a closed position (MT4/MT5, P&L summaries, generic CSV with entry+exit). */

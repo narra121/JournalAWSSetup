@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs';
 import jsYaml from 'js-yaml';
 import { LEGACY_ROUTES, type AuthGroup } from '../src/app/routes';
 
+type SpecAuth = AuthGroup | 'apiKey';
 type Extra = { method: string; path: string; auth: AuthGroup; summary: string; gated?: 'quota' | 'plan' };
 
 /** Routes registered in src/app/app.ts and the sub-apps under src/app (features' routes are listed after the loop below). */
@@ -30,11 +31,11 @@ const GATED = new Set([
   'POST /v1/trades/bulk-update', 'POST /v1/trades/bulk-delete', 'POST /v1/trades/restore', 'GET /v1/stats',
 ]);
 
-const security = (auth: AuthGroup) => (auth === 'public' ? [] : auth === 'admin' ? [{ AdminToken: [] }] : [{ CognitoToken: [] }]);
+const security = (auth: SpecAuth) => (auth === 'public' ? [] : auth === 'admin' ? [{ AdminToken: [] }] : auth === 'apiKey' ? [{ ApiKey: [] }, { ApiKeyHeader: [] }] : [{ CognitoToken: [] }]);
 const toPath = (p: string) => p.replace('{imageId+}', '{imageId}');
 
 const paths: Record<string, Record<string, unknown>> = {};
-const add = (method: string, path: string, auth: AuthGroup, summary: string, can402: boolean) => {
+const add = (method: string, path: string, auth: SpecAuth, summary: string, can402: boolean) => {
   const key = toPath(path);
   (paths[key] ??= {})[method.toLowerCase()] = {
     summary,
@@ -44,7 +45,7 @@ const add = (method: string, path: string, auth: AuthGroup, summary: string, can
     responses: {
       '200': { description: 'Success', content: { 'application/json': { schema: { $ref: '#/components/schemas/Envelope' } } } },
       '400': { description: 'Validation error (error.fields lists each problem)', content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' } } } },
-      ...(auth === 'public' ? {} : { '401': { description: 'Missing or invalid token', content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' } } } } }),
+      ...(auth === 'public' ? {} : { '401': { description: auth === 'apiKey' ? 'Missing, revoked or malformed API key (errorCode INVALID_API_KEY)' : 'Missing or invalid token', content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' } } } } }),
       ...(can402 ? { '402': quota402 } : {}),
       default: { description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body', content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' } } } },
     },
@@ -77,6 +78,19 @@ add('GET', '/v1/reports/tax', 'cognito', 'Tax report for a financial year, ?fy=2
 add('GET', '/v1/analysis', 'cognito', 'Analytics for one currency and period, ?accountId=&from=&to=[&dailyLossLimit=] (features)', false);
 add('POST', '/v1/analysis/what-if', 'cognito', 'Replay a period without the trades a rule would block (features)', false);
 add('POST', '/v1/analysis/query', 'cognito', 'One analysis question: stats, sequence, whatIf, trades, compare (features)', false);
+add('GET', '/v1/sync/keys', 'cognito', 'Active sync API keys of the user (id, name, last4, createdAt, lastUsedAt; never the secret) (features)', false);
+add('POST', '/v1/sync/keys', 'cognito', 'Create a sync API key {name}; the secret is returned once; at most 10 active (features)', false);
+add('DELETE', '/v1/sync/keys/{keyId}', 'cognito', 'Revoke a sync API key (features)', false);
+add('GET', '/v1/sync/connections', 'cognito', 'Broker connections seen by the add-ons with status pending|bound|ignored|disconnected (features)', false);
+add('POST', '/v1/sync/connections/{ref}/bind', 'cognito', 'Bind a connection to a TradeQut account {accountId | newAccountName, history, fromDate?}; 409 BROKER_ACCOUNT_CONFLICT (features)', false);
+add('POST', '/v1/sync/connections/{ref}/ignore', 'cognito', 'Ignore a connection (features)', false);
+add('POST', '/v1/sync/connections/{ref}/disconnect', 'cognito', 'Disconnect a connection and clear its backfill (features)', false);
+add('POST', '/v1/sync/connections/{ref}/backfill', 'cognito', 'Ask the add-on to re-send history from {fromDate} on a bound connection (features)', false);
+add('GET', '/v1/sync/held', 'cognito', 'Held trades awaiting a decision: possible_duplicate, overlap, orphan (features)', false);
+add('POST', '/v1/sync/held/{heldId}/keep', 'cognito', 'Keep a held trade as a new trade; an orphan answers 409 NOT_KEEPABLE (features)', false);
+add('POST', '/v1/sync/held/{heldId}/discard', 'cognito', 'Discard a held trade (features)', false);
+add('POST', '/v1/ingest/heartbeat', 'apiKey', 'Add-on heartbeat {platform, addonVersion, brokerServer, brokerAccount, ...}: connection status and backfillFrom (API key; 60 requests/min per key)', false);
+add('POST', '/v1/ingest/trades', 'apiKey', 'Add-on batch of up to 100 closed trades or fills (256 KB, JSON whatever the Content-Type); per-item results created|duplicate|held|open|error; items [] only with backfillComplete (API key; 402 PLAN_REQUIRED)', true);
 
 const doc = {
   openapi: '3.0.3',
@@ -90,6 +104,8 @@ const doc = {
     securitySchemes: {
       CognitoToken: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT (Cognito id or access token, verified in-process)' },
       AdminToken: { type: 'http', scheme: 'bearer', bearerFormat: 'Admin JWT from POST /v1/admin/login' },
+      ApiKey: { type: 'http', scheme: 'bearer', bearerFormat: 'Sync API key tq_live_... from POST /v1/sync/keys' },
+      ApiKeyHeader: { type: 'apiKey', in: 'header', name: 'X-Api-Key' },
     },
     schemas: {
       Envelope: {

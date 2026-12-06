@@ -20,6 +20,14 @@ components:
       type: http
       scheme: bearer
       bearerFormat: Admin JWT from POST /v1/admin/login
+    ApiKey:
+      type: http
+      scheme: bearer
+      bearerFormat: Sync API key tq_live_... from POST /v1/sync/keys
+    ApiKeyHeader:
+      type: apiKey
+      in: header
+      name: X-Api-Key
   schemas:
     Envelope:
       type: object
@@ -1646,6 +1654,84 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+  /v1/ingest/heartbeat:
+    post:
+      summary: >-
+        Add-on heartbeat {platform, addonVersion, brokerServer, brokerAccount, ...}: connection status and backfillFrom
+        (API key; 60 requests/min per key)
+      tags:
+        - ingest
+      security:
+        - ApiKey: []
+        - ApiKeyHeader: []
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing, revoked or malformed API key (errorCode INVALID_API_KEY)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /v1/ingest/trades:
+    post:
+      summary: >-
+        Add-on batch of up to 100 closed trades or fills (256 KB, JSON whatever the Content-Type); per-item results
+        created|duplicate|held|open|error; items [] only with backfillComplete (API key; 402 PLAN_REQUIRED)
+      tags:
+        - ingest
+      security:
+        - ApiKey: []
+        - ApiKeyHeader: []
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing, revoked or malformed API key (errorCode INVALID_API_KEY)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '402':
+          description: Monthly quota exhausted (errorCode QUOTA_EXCEEDED) or feature not in the plan (PLAN_REQUIRED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentRequired'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
   /v1/insights:
     get:
       summary: List saved AI insights (features)
@@ -2635,6 +2721,405 @@ paths:
       security:
         - CognitoToken: []
       parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /v1/sync/connections:
+    get:
+      summary: Broker connections seen by the add-ons with status pending|bound|ignored|disconnected (features)
+      tags:
+        - sync
+      security:
+        - CognitoToken: []
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /v1/sync/connections/{ref}/backfill:
+    post:
+      summary: Ask the add-on to re-send history from {fromDate} on a bound connection (features)
+      tags:
+        - sync
+      security:
+        - CognitoToken: []
+      parameters:
+        - name: ref
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /v1/sync/connections/{ref}/bind:
+    post:
+      summary: >-
+        Bind a connection to a TradeQut account {accountId | newAccountName, history, fromDate?}; 409
+        BROKER_ACCOUNT_CONFLICT (features)
+      tags:
+        - sync
+      security:
+        - CognitoToken: []
+      parameters:
+        - name: ref
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /v1/sync/connections/{ref}/disconnect:
+    post:
+      summary: Disconnect a connection and clear its backfill (features)
+      tags:
+        - sync
+      security:
+        - CognitoToken: []
+      parameters:
+        - name: ref
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /v1/sync/connections/{ref}/ignore:
+    post:
+      summary: Ignore a connection (features)
+      tags:
+        - sync
+      security:
+        - CognitoToken: []
+      parameters:
+        - name: ref
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /v1/sync/held:
+    get:
+      summary: 'Held trades awaiting a decision: possible_duplicate, overlap, orphan (features)'
+      tags:
+        - sync
+      security:
+        - CognitoToken: []
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /v1/sync/held/{heldId}/discard:
+    post:
+      summary: Discard a held trade (features)
+      tags:
+        - sync
+      security:
+        - CognitoToken: []
+      parameters:
+        - name: heldId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /v1/sync/held/{heldId}/keep:
+    post:
+      summary: Keep a held trade as a new trade; an orphan answers 409 NOT_KEEPABLE (features)
+      tags:
+        - sync
+      security:
+        - CognitoToken: []
+      parameters:
+        - name: heldId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /v1/sync/keys:
+    get:
+      summary: Active sync API keys of the user (id, name, last4, createdAt, lastUsedAt; never the secret) (features)
+      tags:
+        - sync
+      security:
+        - CognitoToken: []
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+    post:
+      summary: Create a sync API key {name}; the secret is returned once; at most 10 active (features)
+      tags:
+        - sync
+      security:
+        - CognitoToken: []
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /v1/sync/keys/{keyId}:
+    delete:
+      summary: Revoke a sync API key (features)
+      tags:
+        - sync
+      security:
+        - CognitoToken: []
+      parameters:
+        - name: keyId
+          in: path
+          required: true
+          schema:
+            type: string
       responses:
         '200':
           description: Success

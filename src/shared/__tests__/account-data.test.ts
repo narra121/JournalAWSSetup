@@ -116,6 +116,32 @@ describe('purgeUser', () => {
     expect(deletes).toContainEqual({ TableName: 'ratelimit', Key: { key: 'user:u1-sub' } });
   });
 
+  it('removes the sync ledger rows and the API keys of the user, finding the keys through user-keys-gsi', async () => {
+    vi.stubEnv('INGEST_TABLE', 'ingest');
+    vi.stubEnv('API_KEYS_TABLE', 'apikeys');
+    const queries: any[] = [];
+    const batches: any[] = [];
+    ddb.on(QueryCommand).callsFake((input) => {
+      queries.push(input);
+      if (input.TableName === 'apikeys') return { Items: [{ keyHash: 'h1' }, { keyHash: 'h2' }] };
+      return { Items: [{ userId: 'u1', key: 'imp|a|mt5|1' }] };
+    });
+    const { batchWriteDeleteAll } = await import('../batchWrite');
+    vi.mocked(batchWriteDeleteAll).mockClear();
+    try {
+      const result = await purgeUser('u1');
+      batches.push(...vi.mocked(batchWriteDeleteAll).mock.calls.map((c) => c[0]));
+      expect(result.deleted).toMatchObject({ ingest: 1, apiKeys: 2 });
+    } finally {
+      vi.stubEnv('INGEST_TABLE', '');
+      vi.stubEnv('API_KEYS_TABLE', '');
+    }
+    expect(queries.find((q) => q.TableName === 'apikeys')).toMatchObject({ IndexName: 'user-keys-gsi' });
+    expect(batches.find((b) => b.tableName === 'ingest').keys).toEqual([{ userId: 'u1', key: 'imp|a|mt5|1' }]);
+    expect(batches.find((b) => b.tableName === 'apikeys').keys).toEqual([{ keyHash: 'h1' }, { keyHash: 'h2' }]);
+    expect(order.indexOf('ddb:apikeys:2')).toBeLessThan(order.indexOf('cognito:Google_111'));
+  });
+
   it('also removes uploads that were never attached to a trade (H10)', async () => {
     const result = await purgeUser('u1');
     const prefixes = s3.commandCalls(ListObjectsV2Command).filter((c) => c.args[0].input.Bucket === 'images-bucket').map((c) => c.args[0].input.Prefix);

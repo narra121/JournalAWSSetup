@@ -41,6 +41,8 @@ export interface TradeRow {
   /** YYYY-MM-DD; for monthly contracts read from the symbol it is the month's last day, not the exchange expiry */
   expiry: string | null;
   reviewed: boolean;
+  /** Ledger keys of the trade (CONTRACT §1); absent for a trade saved by hand. */
+  ingestKeys?: string[];
 }
 
 export interface TradeRange {
@@ -81,6 +83,18 @@ const optionType = (v: unknown): 'call' | 'put' | null => {
   return s === 'call' || s === 'ce' ? 'call' : s === 'put' || s === 'pe' ? 'put' : null;
 };
 
+/** The stored `ingestKeys`, or for a trade saved before the ledger the `-<accountId>` suffix is removed from its idempotency key. */
+export function ingestKeysOf(it: Record<string, any>): string[] {
+  if (Array.isArray(it.ingestKeys)) return it.ingestKeys.map(String);
+  const k = it.idempotencyKey ?? it.deletedIdempotencyKey;
+  return typeof k === 'string' && k ? [stripAccountSuffix(k, it.accountId)] : [];
+}
+
+export const stripAccountSuffix = (key: string, accountId: string | undefined): string => {
+  const suffix = `-${accountId || '-1'}`;
+  return key.endsWith(suffix) ? key.slice(0, -suffix.length) : key;
+};
+
 export function toTradeRow(it: Record<string, any>): TradeRow {
   return {
     id: String(it.tradeId),
@@ -112,6 +126,7 @@ export function toTradeRow(it: Record<string, any>): TradeRow {
     optionType: optionType(it.optionType),
     expiry: str(it.expiry),
     reviewed: it.reviewed === true,
+    ...(ingestKeysOf(it).length ? { ingestKeys: ingestKeysOf(it) } : {}),
   };
 }
 

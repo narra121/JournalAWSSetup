@@ -27,6 +27,8 @@ export interface Episode {
   firstFillId: string;
   lastFillId: string;
   fills: number;
+  /** Every fill of the episode in arrival order; a fill that reverses the position is also in the next episode. */
+  fillIds: string[];
   legs: Leg[];
   /** Closed synthetically at price 0 on expiry (option with no closing fill). */
   expiredWorthless?: boolean;
@@ -39,6 +41,10 @@ export interface RoundTripResult {
   /** positions still open at the end of the file (skipped) */
   openPositions: number;
   expiredClosed: number;
+  /** fills of the positions still open at the end, each once */
+  openFillIds: string[];
+  /** the fills counted in `unmatchedFills` */
+  unmatchedFillIds: string[];
 }
 
 interface Lot {
@@ -102,6 +108,7 @@ export function buildEpisodes(fills: Fill[], asOf?: string): RoundTripResult {
   let unmatchedFills = 0;
   let openPositions = 0;
   let expiredClosed = 0;
+  const unmatchedFillIds: string[] = [];
 
   const finish = (key: string, o: Open, extra?: Partial<Episode>) => {
     open.delete(key);
@@ -117,6 +124,7 @@ export function buildEpisodes(fills: Fill[], asOf?: string): RoundTripResult {
       firstFillId: o.firstFillId,
       lastFillId: o.lastFillId,
       fills: o.fillIds.size,
+      fillIds: [...o.fillIds],
       legs: o.legs,
       ...extra,
     });
@@ -130,6 +138,7 @@ export function buildEpisodes(fills: Fill[], asOf?: string): RoundTripResult {
     const stale = open.get(key);
     if (stale && f.assetClass === 'stock' && stale.side === 'SELL' && istDate(stale.openTime) < istDate(f.time)) {
       unmatchedFills += stale.fillIds.size;
+      unmatchedFillIds.push(...stale.fillIds);
       open.delete(key);
     }
     const cur = open.get(key);
@@ -189,6 +198,7 @@ export function buildEpisodes(fills: Fill[], asOf?: string): RoundTripResult {
   for (const [key, o] of [...open]) {
     if (o.instrument.assetClass === 'stock' && o.side === 'SELL') {
       unmatchedFills += o.fillIds.size;
+      unmatchedFillIds.push(...o.fillIds);
       open.delete(key);
     }
   }
@@ -197,10 +207,12 @@ export function buildEpisodes(fills: Fill[], asOf?: string): RoundTripResult {
     const e = episodes[i];
     if (e.instrument.assetClass === 'stock' && e.side === 'SELL' && istDate(e.openTime) !== istDate(e.closeTime)) {
       unmatchedFills += e.fills;
+      unmatchedFillIds.push(...e.fillIds);
       episodes.splice(i, 1);
     }
   }
 
+  const openFillIds = new Set<string>();
   for (const [key, o] of [...open]) {
     const expiry = o.instrument.expiry;
     if (o.instrument.assetClass === 'options' && o.side === 'BUY' && expiry && expiry < istDate(fileEnd)) {
@@ -215,11 +227,12 @@ export function buildEpisodes(fills: Fill[], asOf?: string): RoundTripResult {
       finish(key, o, { expiredWorthless: true });
     } else {
       openPositions++;
+      for (const id of o.fillIds) openFillIds.add(id);
     }
   }
 
   episodes.sort((a, b) => (a.openTime < b.openTime ? -1 : a.openTime > b.openTime ? 1 : 0));
-  return { episodes, unmatchedFills, openPositions, expiredClosed };
+  return { episodes, unmatchedFills, openPositions, expiredClosed, openFillIds: [...openFillIds], unmatchedFillIds };
 }
 
 function round6(x: number): number {

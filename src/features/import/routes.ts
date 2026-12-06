@@ -3,8 +3,10 @@ import type { AppEnv } from '../../app/types';
 import { fail, ok, quotaFail, readJson } from '../http';
 import { dynamoAiStore, type AiStore } from '../store';
 import { dynamoTradeSource, type TradeSource } from '../trades-repo';
+import { keyStates } from '../sync/ledger';
+import { markExisting, type LedgerReader } from './existing';
 import { SOURCE_IDS, sourcesMetadata } from './registry';
-import { importKey, importKeyPrefix, parseImport } from './service';
+import { parseImport } from './service';
 import type { CanonicalField, SourceId } from './types';
 import { isZoneName } from './table';
 
@@ -17,9 +19,11 @@ export interface ImportDeps {
   store: AiStore;
   trades: TradeSource;
   now: () => Date;
+  /** Reads the ingest ledger; without it only the old idempotency index is read. */
+  ledger?: LedgerReader;
 }
 
-export const defaultImportDeps: ImportDeps = { store: dynamoAiStore, trades: dynamoTradeSource, now: () => new Date() };
+export const defaultImportDeps: ImportDeps = { store: dynamoAiStore, trades: dynamoTradeSource, now: () => new Date(), ledger: { keyStates } };
 
 export function importApp(deps: ImportDeps = defaultImportDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -50,22 +54,19 @@ export function importApp(deps: ImportDeps = defaultImportDeps): Hono<AppEnv> {
     }
 
     const userId = c.get('userId');
-    const res = parseImport({ source: source as SourceId | 'auto', fileName, contentBase64, utcOffsetMinutes: utcOffsetMinutes as number | undefined, timeZone: (timeZone as string | undefined) ?? undefined, mapping: cleanMapping });
+    const res = parseImport({ source: source as SourceId | 'auto', fileName, contentBase64, utcOffsetMinutes: utcOffsetMinutes as number | undefined, timeZone: (timeZone as string | undefined) ?? undefined, mapping: cleanMapping, accountId: accountId as string | undefined });
     const { fileHash, ...out } = res;
 
     let duplicates: number | undefined;
+    let deletedEarlier: number | undefined;
     if (typeof accountId === 'string' && res.trades.length) {
       try {
-        const keys = await deps.trades.importedKeys(userId, accountId, importKeyPrefix(accountId));
-        duplicates = 0;
-        for (const t of res.trades) {
-          if (keys.has(importKey(accountId, t))) {
-            t.duplicate = true;
-            duplicates++;
-          }
-        }
+        ({ duplicates, deletedEarlier } = await markExisting(userId, accountId, res.trades, { ledger: deps.ledger, trades: deps.trades, backfillDone: process.env.INGEST_BACKFILL_DONE === 'true' }));
         if (duplicates) out.warnings.push(`${duplicates} trades in this file were already imported into this account.`);
+        if (deletedEarlier) out.warnings.push(`${deletedEarlier} trades in this file were deleted earlier and are left unticked.`);
       } catch {
+        duplicates = undefined;
+        deletedEarlier = undefined;
         out.warnings.push('Could not check for trades that were already imported; duplicates are still skipped when saving.');
       }
     }
@@ -87,7 +88,7 @@ export function importApp(deps: ImportDeps = defaultImportDeps): Hono<AppEnv> {
       }
     }
 
-    return ok(c, { ...out, ...(duplicates != null ? { duplicates } : {}) });
+    return ok(c, { ...out, ...(duplicates != null ? { duplicates, deletedEarlier } : {}) });
   });
 
   return app;

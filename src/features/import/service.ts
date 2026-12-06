@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { computePnl, outcomeFromPnl } from '../pnl';
 import { estimateCharges, totalCharges } from './charges/india';
 import { decodeFile } from './decode';
+import { episodeFillKeys } from './fillKeys';
 import { detectParser } from './detect';
 import { parserById } from './registry';
 import { buildEpisodes, type Episode } from './roundtrip';
@@ -17,6 +18,8 @@ export interface ParseRequest {
   utcOffsetMinutes?: number;
   timeZone?: string;
   mapping?: Partial<Record<CanonicalField, string>>;
+  /** Target account: with it, trades built from fills carry their `fillKeys`. */
+  accountId?: string;
 }
 
 export interface ParseResponse {
@@ -29,7 +32,7 @@ export interface ParseResponse {
   fileHash: string;
 }
 
-const closedToTrade = (c: ClosedTrade, source: SourceId): NormalizedTrade => {
+export const closedToTrade = (c: ClosedTrade, source: SourceId): NormalizedTrade => {
   const fees = c.charges ? totalCharges(c.charges) : c.fees ?? 0;
   const r = computePnl({
     side: c.side, quantity: c.quantity, entryPrice: c.entryPrice, exitPrice: c.exitPrice,
@@ -54,7 +57,7 @@ function listedCharges(e: Episode): Charges | null {
   return { brokerage: sum('brokerage'), stt: sum('stt'), exchange: sum('exchange'), sebi: sum('sebi'), stamp: sum('stamp'), gst: sum('gst'), other: sum('other') };
 }
 
-function fillsToTrades(out: Extract<ParserOutput, { kind: 'fills' }>, source: SourceId, warnings: string[]): NormalizedTrade[] {
+export function fillsToTrades(out: Extract<ParserOutput, { kind: 'fills' }>, source: SourceId, warnings: string[], accountId?: string, broker: string = source): NormalizedTrade[] {
   const rt = buildEpisodes(out.fills);
   if (rt.unmatchedFills) warnings.push(`${rt.unmatchedFills} closing fills had no opening fill in this file (position opened before the first date in the file). Include earlier dates to import them.`);
   if (rt.openPositions) warnings.push(`${rt.openPositions} positions are still open at the end of the file and were skipped.`);
@@ -65,6 +68,7 @@ function fillsToTrades(out: Extract<ParserOutput, { kind: 'fills' }>, source: So
   if (estimated.some((c, i) => c && !listed[i])) {
     warnings.push("Charges are estimated from statutory rates in force on each trade date and the broker's standard brokerage plan; your contract note is authoritative.");
   }
+  const keys = accountId ? episodeFillKeys(rt.episodes, accountId, broker, new Map(out.fills.map((f) => [f.tradeId, f.time]))) : null;
   return rt.episodes.map((e, i) => {
     const mult = e.instrument.contractMultiplier;
     const c = listed[i] ?? estimated[i];
@@ -83,6 +87,7 @@ function fillsToTrades(out: Extract<ParserOutput, { kind: 'fills' }>, source: So
       ...(i2.strike != null ? { strike: i2.strike } : {}), ...(i2.expiry ? { expiry: i2.expiry } : {}),
       externalId: `${source}:${e.firstFillId}:${e.lastFillId}`, importSource: source,
       ...(c ? { charges: c, chargesEstimated: !listed[i] } : {}), fills: e.fills,
+      ...(keys ? { fillKeys: keys[i] } : {}),
     };
   });
 }
@@ -116,7 +121,7 @@ export function parseImport(req: ParseRequest): ParseResponse {
   }
 
   const source = parser.id;
-  let trades = out.kind === 'fills' ? fillsToTrades(out, source, warnings) : out.trades.map((c) => closedToTrade(c, source));
+  let trades = out.kind === 'fills' ? fillsToTrades(out, source, warnings, req.accountId) : out.trades.map((c) => closedToTrade(c, source));
 
   const seen = new Set<string>();
   let dropped = 0;
