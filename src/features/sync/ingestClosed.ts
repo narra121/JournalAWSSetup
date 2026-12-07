@@ -3,11 +3,11 @@ import { findCandidate } from './candidates';
 import type { Connection } from './connections';
 import { heldIdOf, ItemError, closedItemToTrade, toStoredTrade } from './ingest';
 import { getHeld, putHeld } from './held';
-import { keyStates, saveKeyed } from './ledger';
+import { keyStates, saveKeyed, type Channel } from './ledger';
 import { type ItemResult, mapConcurrently, refOf } from './results';
 
 /** Results for CONTRACT §4 ClosedItems: ledger check, held lookup, possible-duplicate check, then one keyed save per new position. */
-export async function processClosed(userId: string, conn: Connection & { accountId: string }, items: Record<string, any>[]): Promise<ItemResult[]> {
+export async function processClosed(userId: string, conn: Connection & { accountId: string }, items: Record<string, any>[], channel: Channel = 'addon'): Promise<ItemResult[]> {
   const accountId = conn.accountId;
   const out: ItemResult[] = items.map((raw) => ({ ref: refOf(raw), status: 'rejected' as const }));
   const parsed: { i: number; key: string; trade: ReturnType<typeof closedItemToTrade> }[] = [];
@@ -37,11 +37,11 @@ export async function processClosed(userId: string, conn: Connection & { account
     }
     const candidate = await findCandidate(userId, accountId, trade, [conn.platform]);
     if (candidate) {
-      await putHeld(userId, { heldId, accountId, connectionRef: conn.connectionRef, reason: 'possible_duplicate', trade, candidateTradeId: candidate, keys: [key], channel: 'addon' });
+      await putHeld(userId, { heldId, accountId, connectionRef: conn.connectionRef, reason: 'possible_duplicate', trade, candidateTradeId: candidate, keys: [key], channel });
       out[i] = { ref, status: 'held' };
       return;
     }
-    const res = await saveKeyed(userId, toStoredTrade(userId, accountId, trade, key), [key], 'addon');
+    const res = await saveKeyed(userId, toStoredTrade(userId, accountId, trade, key), [key], channel);
     out[i] = res.status === 'created' ? { ref, status: 'created', tradeId: res.tradeId } : { ref, status: res.status, ...(res.tradeId ? { tradeId: res.tradeId } : {}) };
   });
   return out;

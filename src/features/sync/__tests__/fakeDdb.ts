@@ -22,7 +22,7 @@ interface Schema {
 }
 
 const SCHEMAS: Record<string, Schema> = {
-  [TABLES.INGEST_TABLE]: { pk: 'userId', sk: 'key' },
+  [TABLES.INGEST_TABLE]: { pk: 'userId', sk: 'key', indexes: { 'pull-due-gsi': { pk: 'pullShard', sk: 'nextPollAt' } } },
   [TABLES.API_KEYS_TABLE]: { pk: 'keyHash', indexes: { 'user-keys-gsi': { pk: 'userId', sk: 'createdAt' } } },
   [TABLES.TRADES_TABLE]: {
     pk: 'userId',
@@ -156,7 +156,8 @@ export function createFakeDdb() {
     let m: RegExpExecArray | null;
     if (idx.sk) {
       const skName = (name: string) => (name.startsWith('#') ? names[name] : name);
-      if ((m = /AND\s+begins_with\((\S+),\s*(:\w+)\)/.exec(expr))) rows = rows.filter((it) => String(it[skName(m![1])]).startsWith(vals[m![2]]));
+      if ((m = /AND\s+(\S+)\s*<=\s*(:\w+)/.exec(expr))) rows = rows.filter((it) => it[skName(m![1])] <= vals[m![2]]);
+      else if ((m = /AND\s+begins_with\((\S+),\s*(:\w+)\)/.exec(expr))) rows = rows.filter((it) => String(it[skName(m![1])]).startsWith(vals[m![2]]));
       else if ((m = /AND\s+(\S+)\s+BETWEEN\s+(:\w+)\s+AND\s+(:\w+)/.exec(expr))) rows = rows.filter((it) => it[skName(m![1])] >= vals[m![2]] && it[skName(m![1])] <= vals[m![3]]);
       else if ((m = /AND\s+(\S+)\s*=\s*(:\w+)/.exec(expr))) rows = rows.filter((it) => it[skName(m![1])] === vals[m![2]]);
       rows.sort((a, b) => (a[idx.sk!] < b[idx.sk!] ? -1 : a[idx.sk!] > b[idx.sk!] ? 1 : 0));
@@ -164,7 +165,7 @@ export function createFakeDdb() {
     }
     const total = rows.length;
     const limited = input.Limit ? rows.slice(0, input.Limit) : rows;
-    const proj = input.IndexName ? (it: Item) => ({ userId: it.userId, tradeId: it.tradeId, [idx.sk!]: it[idx.sk!], ...(n === TABLES.API_KEYS_TABLE ? it : {}) }) : (it: Item) => it;
+    const proj = input.IndexName ? (it: Item) => ({ userId: it.userId, tradeId: it.tradeId, ...(n === TABLES.INGEST_TABLE ? { key: it.key } : {}), [idx.sk!]: it[idx.sk!], ...(n === TABLES.API_KEYS_TABLE ? it : {}) }) : (it: Item) => it;
     return {
       Items: input.Select === 'COUNT' ? undefined : limited.map((it) => structuredClone(proj(it))),
       Count: limited.length,

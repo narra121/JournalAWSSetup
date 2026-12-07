@@ -1,7 +1,8 @@
 import { UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { ddb } from '../../shared/dynamo';
 import { getItem, getItems, queryPrefix } from './ledger';
-import { connectionRefOf, type Platform } from './ingest';
+import { connectionRefOf, type ConnPlatform, type Platform } from './ingest';
+import type { SealedCredential } from './pull/crypto';
 
 export type ConnectionStatus = 'pending' | 'bound' | 'ignored' | 'disconnected';
 export interface Counters {
@@ -17,7 +18,7 @@ export interface Connection {
   userId: string;
   key: string;
   connectionRef: string;
-  platform: Platform;
+  platform: ConnPlatform;
   brokerServer: string;
   brokerAccount: string;
   brokerName: string | null;
@@ -31,6 +32,19 @@ export interface Connection {
   backfillFrom: string | null;
   counters: Counters;
   lastError: string | null;
+  /** Server-pull connections only (src/features/sync/pull). */
+  route?: 'pull';
+  needsToken?: boolean;
+  tokenExpiresAt?: string | null;
+  lastSyncAt?: string | null;
+  lastPolledAt?: string | null;
+  failCount?: number;
+  cursor?: Record<string, any> | null;
+  /** The sealed credential; never part of a view. */
+  cred?: SealedCredential;
+  /** Both set while the connection is polled: the sparse `pull-due-gsi` key. */
+  pullShard?: 'pull';
+  nextPollAt?: string;
 }
 
 export interface Heartbeat {
@@ -51,6 +65,7 @@ export const toConnectionView = (c: Connection) => ({
   brokerName: c.brokerName ?? null, accountCurrency: c.accountCurrency ?? null, status: c.status, accountId: c.accountId ?? null,
   accountName: c.accountName ?? null, firstSeenAt: c.firstSeenAt, lastHeartbeatAt: c.lastHeartbeatAt, addonVersion: c.addonVersion,
   backfillFrom: c.backfillFrom ?? null, counters: c.counters, lastError: c.lastError ?? null,
+  ...(c.route === 'pull' ? { route: 'pull' as const, needsToken: c.needsToken ?? false, tokenExpiresAt: c.tokenExpiresAt ?? null, lastSyncAt: c.lastSyncAt ?? null } : {}),
 });
 
 /** Creates the connection as pending on the first sight of its platform, server and account; every call refreshes the heartbeat. */

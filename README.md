@@ -14,7 +14,7 @@ Cognito triggers · Trades stream · schedules       ─> Lambda Event Function 
   Existing handlers under `src/handlers/*` run unchanged behind an adapter (`src/app/http/adapter.ts`).
 - **Event Function** `<StageName>-events` (`src/app/events.ts`): Cognito PreSignUp/PostConfirmation, the Trades
   DynamoDB stream (daily stats, balances, screenshot cleanup), the UserPreferences stream (stats rebuild when the time zone
-  changes), the 6-hourly stats rebuild, daily lifecycle e-mails and the weekly insights job.
+  changes), the 6-hourly stats rebuild, daily lifecycle e-mails, the weekly insights job and the 15-minute broker pull poller (`sync-pull`).
 - **Monetization** (`src/app/billing`): `computeEntitlements` (trial, Pro, or read-only after both end), monthly quotas in the
   `Usage` table, `GET /v1/me/entitlements`, Stripe Checkout and Customer Portal, 402 `QUOTA_EXCEEDED` / `PLAN_REQUIRED` /
   `TRIAL_EXPIRED`.

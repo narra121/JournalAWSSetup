@@ -1,7 +1,7 @@
 import type { Row } from './csv';
 
 export type AssetClass = 'stock' | 'forex' | 'futures' | 'options' | 'crypto' | 'cfd' | 'commodity';
-export type SourceId = 'zerodha' | 'zerodha_pnl' | 'dhan' | 'upstox' | 'angelone' | 'groww' | 'mt4' | 'mt5' | 'ctrader' | 'quantower' | 'ninjatrader' | 'generic_csv';
+export type SourceId = 'zerodha' | 'zerodha_pnl' | 'dhan' | 'upstox' | 'angelone' | 'groww' | 'mt4' | 'mt5' | 'ctrader' | 'quantower' | 'ninjatrader' | 'tradingview' | 'ibkr' | 'oanda' | 'generic_csv';
 export type BrokerPlan = 'zerodha' | 'dhan' | 'upstox' | 'angelone' | 'groww';
 
 /** Instrument fields shared by fills and trades (CONTRACT §6 names). */
@@ -33,6 +33,8 @@ export interface Fill extends Instrument {
   orderId?: string;
   /** charges the file itself lists for this fill's whole quantity; used instead of an estimate */
   charges?: Charges;
+  /** Trading account named in the file; fills of different accounts never net against each other. */
+  account?: string;
 }
 
 /** Charges breakdown in account currency (positive = cost). */

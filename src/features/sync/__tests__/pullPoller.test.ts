@@ -1,0 +1,252 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { TABLES } from './fakeDdb';
+
+const fake = await vi.hoisted(async () => (await import('./fakeDdb')).createFakeDdb());
+vi.mock('../../../shared/dynamo', () => ({ ddb: fake.ddb }));
+vi.mock('../ingestFills', async (orig) => {
+  const m = await orig<typeof import('../ingestFills')>();
+  return { ...m, processFills: vi.fn(m.processFills) };
+});
+
+const { openCredential } = await import('../pull/crypto');
+const { runDuePulls } = await import('../pull/poller');
+const { processFills } = await import('../ingestFills');
+const { putPullConnection } = await import('../pull/store');
+const { TokenError, TransientError } = await import('../pull/types');
+const { connectionRefOf } = await import('../ingest');
+const { DH901, EQUITY_BUY, EQUITY_SELL } = await import('./fixtures/dhan');
+const { OPEN_LONG, CLOSE_LONG, ACCOUNT } = await import('./fixtures/oanda');
+const { SEND_OK, statement, STK_BUY, STK_SELL } = await import('./fixtures/ibkr');
+const { depsAt, mockFetch, fakeKms } = await import('./pullHelpers');
+
+const NOW = '2026-11-13T10:00:00.000Z'; // Friday 15:30 IST, after the sell below
+const kms = fakeKms();
+const trades = () => fake.all(TABLES.TRADES_TABLE);
+const conn = (ref: string, userId = 'u1') => fake.ledger(userId, `CONN#${ref}`)!;
+const DHAN_REF = connectionRefOf('dhan', 'dhan', '1000000132');
+const trial = (userId: string) => fake.put(TABLES.SUBSCRIPTIONS_TABLE, { userId, plansVersion: 2, status: 'trial', trialEnd: '2027-01-01T00:00:00Z' });
+
+async function seedDhan(extra: Record<string, unknown> = {}, userId = 'u1') {
+  const c = await putPullConnection({
+    userId, platform: 'dhan', brokerServer: 'dhan', brokerAccount: '1000000132', brokerName: 'Dhan', accountCurrency: 'INR', accountId: 'acc1', accountName: 'Dhan', backfillFrom: null,
+    credential: { clientId: '1000000132', accessToken: 'dhan-secret-token' }, tokenExpiresAt: '2026-11-14T04:00:00Z', now: new Date('2026-11-13T04:00:00Z'), kms,
+  });
+  if (Object.keys(extra).length) fake.put(TABLES.INGEST_TABLE, { ...fake.ledger(userId, `CONN#${c.connectionRef}`)!, ...extra });
+  return c;
+}
+
+const run = (fetchFn: typeof fetch, extra: Record<string, unknown> = {}, now = NOW) => runDuePulls({ deps: depsAt(now, fetchFn), kms, ...extra });
+const dhanFetch = (rows: unknown[] = [EQUITY_BUY, EQUITY_SELL]) => mockFetch([[/api\.dhan\.co\/v2\/trades\//, (n) => ({ body: n === 0 ? rows : [] })]]);
+
+beforeEach(() => {
+  fake.reset();
+  trial('u1');
+});
+
+describe('runDuePulls: a Dhan connection', () => {
+  it('fetches, saves the closed trade through the ledger as channel pull, and records the poll', async () => {
+    await seedDhan();
+    const m = dhanFetch();
+    const summary = await run(m.fetch);
+    expect(summary).toMatchObject({ due: 1, ok: 1, failed: 0 });
+    expect(trades()).toHaveLength(1);
+    expect(trades()[0]).toMatchObject({ symbol: 'VODAFONE IDEA', importSource: 'dhan', accountId: 'acc1' });
+    const ledgerKeys = fake.all(TABLES.INGEST_TABLE).filter((i) => i.key.startsWith('imp|') || i.key.startsWith('fill|'));
+    expect(ledgerKeys.length).toBeGreaterThan(1);
+    expect(new Set(ledgerKeys.map((k) => k.channel))).toEqual(new Set(['pull']));
+    expect(ledgerKeys.some((k) => k.key.startsWith('fill|acc1|dhan|2026-11-13|50012345'))).toBe(true);
+    const c = conn(DHAN_REF);
+    expect(c).toMatchObject({ lastError: null, needsToken: false, lastHeartbeatAt: NOW, lastSyncAt: NOW, lastPolledAt: NOW, cursor: { from: '2026-11-13' }, counters: { received: 2, created: 2, duplicates: 0, held: 0, rejected: 0 } });
+    expect(c.nextPollAt > NOW).toBe(true);
+    expect(c.pullShard).toBe('pull');
+  });
+
+  it('a second poll of the same day creates nothing new', async () => {
+    await seedDhan();
+    await run(dhanFetch().fetch);
+    fake.put(TABLES.INGEST_TABLE, { ...conn(DHAN_REF), nextPollAt: '2026-11-13T09:00:00.000Z' });
+    await run(dhanFetch().fetch);
+    expect(trades()).toHaveLength(1);
+    expect(conn(DHAN_REF).counters.duplicates).toBeGreaterThan(0);
+  });
+
+  it('does not poll a connection that is not due yet', async () => {
+    await seedDhan({ nextPollAt: '2026-11-13T10:30:00.000Z' });
+    const m = dhanFetch();
+    expect(await run(m.fetch)).toMatchObject({ due: 0 });
+    expect(m.calls).toHaveLength(0);
+  });
+
+  it('an invalid token sets needsToken and lastError, leaves the credential, stops polling and does not throw', async () => {
+    await seedDhan();
+    const m = mockFetch([[/trades/, { status: 401, body: DH901 }]]);
+    const summary = await run(m.fetch);
+    expect(summary).toMatchObject({ due: 1, needsToken: 1, failed: 0 });
+    const c = conn(DHAN_REF);
+    expect(c).toMatchObject({ needsToken: true, status: 'bound' });
+    expect(c.lastError).toMatch(/token/i);
+    expect(c.pullShard).toBeUndefined();
+    expect(c.cred).toBeTruthy();
+    expect(await run(dhanFetch().fetch)).toMatchObject({ due: 0 });
+  });
+
+  it('a transient failure sets lastError, keeps polling with a growing delay and does not flag the token', async () => {
+    await seedDhan();
+    await run(mockFetch([[/trades/, { status: 503, body: {} }]]).fetch);
+    const first = conn(DHAN_REF);
+    expect(first).toMatchObject({ needsToken: false, failCount: 1 });
+    expect(first.lastError).toMatch(/503/);
+    expect(first.nextPollAt).toBe('2026-11-13T10:15:00.000Z');
+    fake.put(TABLES.INGEST_TABLE, { ...first, nextPollAt: NOW });
+    await run(mockFetch([[/trades/, { status: 503, body: {} }]]).fetch);
+    expect(conn(DHAN_REF).nextPollAt).toBe('2026-11-13T10:30:00.000Z');
+  });
+
+  it('an unexpected error on one connection is caught, logged without secrets, and the next connection still runs', async () => {
+    await seedDhan();
+    await seedDhan({}, 'u2');
+    trial('u2');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    let n = 0;
+    const fetchFn = (async (url: any) => {
+      if (n++ === 0) throw new TypeError(`boom dhan-secret-token ${url}`);
+      return new Response(JSON.stringify([]), { status: 200 });
+    }) as typeof fetch;
+    const summary = await run(fetchFn);
+    const lines = log.mock.calls.map((c) => String(c[0])).join('\n');
+    log.mockRestore();
+    expect(summary).toMatchObject({ due: 2 });
+    expect(summary.ok + summary.failed).toBe(2);
+    expect(summary.failed).toBe(1);
+    expect(lines).not.toContain('dhan-secret-token');
+    const errs = [conn(DHAN_REF, 'u1'), conn(DHAN_REF, 'u2')].map((c) => c.lastError).filter(Boolean);
+    expect(errs).toHaveLength(1);
+    expect(errs[0]).not.toContain('dhan-secret-token');
+  });
+
+  it('skips a user without auto sync and checks again in an hour', async () => {
+    fake.reset();
+    fake.put(TABLES.SUBSCRIPTIONS_TABLE, { userId: 'u1', plansVersion: 2, status: 'trial', trialEnd: '2026-01-01T00:00:00Z' });
+    await seedDhan();
+    const m = dhanFetch();
+    expect(await run(m.fetch)).toMatchObject({ due: 1, skipped: 1 });
+    expect(m.calls).toHaveLength(0);
+    expect(conn(DHAN_REF)).toMatchObject({ lastError: 'Sync paused: TradeQut Pro needed.', nextPollAt: '2026-11-13T11:00:00.000Z' });
+  });
+
+  it('drops a connection that is no longer bound from the due index without fetching', async () => {
+    await seedDhan({ status: 'disconnected' });
+    const m = dhanFetch();
+    await run(m.fetch);
+    expect(m.calls).toHaveLength(0);
+    expect(conn(DHAN_REF).pullShard).toBeUndefined();
+  });
+
+  it('stores a renewed token sealed and its new expiry', async () => {
+    await seedDhan({ tokenExpiresAt: '2026-11-13T12:00:00Z' });
+    const m = mockFetch([[/RenewToken/, { body: { accessToken: 'renewed-token', expiryTime: '2026-11-14T15:30:00.000' } }], [/trades/, { body: [] }]]);
+    await run(m.fetch);
+    const c = conn(DHAN_REF);
+    expect(c.tokenExpiresAt).toBe('2026-11-14T10:00:00.000Z');
+    expect(JSON.stringify(c.cred)).not.toContain('renewed-token');
+    expect(await openCredential({ userId: 'u1', connectionRef: DHAN_REF }, c.cred, kms)).toEqual({ clientId: '1000000132', accessToken: 'renewed-token' });
+  });
+
+  it('a dying token that renewal refused still delivers its fills, then asks for a new one', async () => {
+    await seedDhan({ tokenExpiresAt: '2026-11-13T12:00:00Z' });
+    const m = mockFetch([[/RenewToken/, { status: 401, body: DH901 }], [/trades/, (n) => ({ body: n === 0 ? [EQUITY_BUY, EQUITY_SELL] : [] })]]);
+    await run(m.fetch);
+    expect(trades()).toHaveLength(1);
+    expect(conn(DHAN_REF)).toMatchObject({ needsToken: true });
+    expect(conn(DHAN_REF).pullShard).toBeUndefined();
+  });
+
+  it('clears backfillFrom when the sweep reaches the present', async () => {
+    await seedDhan({ backfillFrom: '2026-11-01T00:00:00Z' });
+    await run(dhanFetch().fetch);
+    expect(conn(DHAN_REF).backfillFrom).toBeNull();
+  });
+});
+
+describe('runDuePulls: batching', () => {
+  it('sends at most 100 items per ingest call, oldest first, and follows `more`', async () => {
+    await seedDhan();
+    const items = Array.from({ length: 230 }, (_, i) => ({ kind: 'fill', ref: `f${i}`, fillId: `f${i}`, symbol: `S${i}`, side: 'BUY', quantity: 1, price: 10, time: `2026-11-13T04:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}Z`, assetClass: 'stock', exchange: 'NSE' }));
+    vi.mocked(processFills).mockClear();
+    const polls: number[] = [];
+    const connector = {
+      poll: async ({ state }: any) => {
+        polls.push(1);
+        return polls.length === 1
+          ? { kind: 'fills', items, cursor: { page: 2 }, more: true, nextPollAt: NOW }
+          : { kind: 'fills', items: [], cursor: { page: 3 }, nextPollAt: '2026-11-13T10:15:00.000Z', _seen: state.cursor };
+      },
+    };
+    const summary = await run(mockFetch([]).fetch, { connectors: { dhan: connector } });
+    expect(summary.ok).toBe(1);
+    expect(polls).toHaveLength(2);
+    const c = conn(DHAN_REF);
+    expect(c.counters.received).toBe(230);
+    expect(c.cursor).toEqual({ page: 3 });
+    const sizes = vi.mocked(processFills).mock.calls.map((c) => c[2].length);
+    expect(sizes).toEqual([100, 100, 30]);
+    expect(fake.all(TABLES.INGEST_TABLE).filter((i) => i.key.startsWith('OPENFILL#'))).toHaveLength(230);
+  });
+
+  it('stops following `more` after four rounds and leaves the connection due', async () => {
+    await seedDhan();
+    let rounds = 0;
+    const connector = { poll: async () => (rounds++, { kind: 'fills', items: [], cursor: { r: rounds }, more: true, nextPollAt: NOW }) };
+    await run(mockFetch([]).fetch, { connectors: { dhan: connector } });
+    expect(rounds).toBe(4);
+    expect(conn(DHAN_REF)).toMatchObject({ cursor: { r: 4 }, nextPollAt: NOW });
+  });
+
+  it('stops starting connections when the time budget is gone', async () => {
+    await seedDhan();
+    await seedDhan({}, 'u2');
+    trial('u2');
+    const m = dhanFetch([]);
+    const summary = await run(m.fetch, { msLeft: () => 10_000 });
+    expect(summary.due).toBe(2);
+    expect(m.calls).toHaveLength(0);
+    expect(summary.ok).toBe(0);
+  });
+});
+
+describe('runDuePulls: IBKR and OANDA', () => {
+  it('IBKR: reads the statement and saves the fills with their commission', async () => {
+    const c = await putPullConnection({
+      userId: 'u1', platform: 'ibkr', brokerServer: 'ibkr', brokerAccount: 'U1234567', brokerName: 'Interactive Brokers', accountCurrency: 'USD', accountId: 'acc2', accountName: 'IBKR', backfillFrom: null,
+      credential: { token: 'flex-secret', queryId: '1' }, tokenExpiresAt: null, now: new Date('2026-12-02T00:00:00Z'), kms,
+    });
+    const m = mockFetch([[/SendRequest/, { text: SEND_OK }], [/GetStatement/, { text: statement([STK_BUY, STK_SELL]) }]]);
+    const summary = await run(m.fetch, {}, '2026-12-02T09:30:00Z');
+    expect(summary).toMatchObject({ ok: 1 });
+    expect(trades()).toHaveLength(1);
+    expect(trades()[0]).toMatchObject({ symbol: 'AAPL', importSource: 'ibkr', fees: 2.1 });
+    expect(conn(c.connectionRef).nextPollAt).toBe('2026-12-03T09:30:00.000Z');
+  });
+
+  it('OANDA: saves a closed position with OANDA\'s profit and a second poll adds nothing', async () => {
+    const c = await putPullConnection({
+      userId: 'u1', platform: 'oanda', brokerServer: 'oanda-practice', brokerAccount: ACCOUNT, brokerName: 'OANDA', accountCurrency: 'USD', accountId: 'acc3', accountName: 'OANDA', backfillFrom: '1970-01-01T00:00:00Z',
+      credential: { token: 'oanda-secret', environment: 'practice', accountId: ACCOUNT }, tokenExpiresAt: null, now: new Date('2026-12-02T00:00:00Z'), kms,
+    });
+    const batch = [[OPEN_LONG, CLOSE_LONG], []];
+    const mk = () => mockFetch([[/sinceid/, (n) => ({ body: { transactions: batch[n] ?? [], lastTransactionID: '6440' } })]]);
+    await run(mk().fetch, {}, '2026-12-02T10:00:00Z');
+    expect(trades()).toHaveLength(1);
+    expect(trades()[0]).toMatchObject({ symbol: 'EURUSD', importSource: 'oanda', grossPnl: 38, side: 'BUY' });
+    expect(conn(c.connectionRef)).toMatchObject({ backfillFrom: null, cursor: { lastTxId: '6440' } });
+    fake.put(TABLES.INGEST_TABLE, { ...conn(c.connectionRef), cursor: null, backfillFrom: '1970-01-01T00:00:00Z', nextPollAt: '2026-12-02T10:00:00.000Z' });
+    await run(mk().fetch, {}, '2026-12-02T10:00:00Z');
+    expect(trades()).toHaveLength(1);
+  });
+});
+
+describe('error classes', () => {
+  it('are distinguishable', () => {
+    expect(new TokenError('x')).not.toBeInstanceOf(TransientError);
+  });
+});

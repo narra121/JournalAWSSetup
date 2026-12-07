@@ -4,7 +4,7 @@ import type { Hono } from 'hono';
 import type { AppEnv } from '../../../app/types';
 import { TABLES } from './fakeDdb';
 
-export async function loadHarness(fake: ReturnType<Awaited<typeof import('./fakeDdb')>['createFakeDdb']>) {
+export async function loadHarness(fake: ReturnType<Awaited<typeof import('./fakeDdb')>['createFakeDdb']>, syncOptions: NonNullable<Parameters<Awaited<typeof import('../syncRoutes')>['syncApp']>[0]> = {}) {
   vi.stubEnv('USER_POOL_ID', 'us-east-1_test');
   vi.stubEnv('USER_POOL_CLIENT_ID', 'client');
   const { createApp } = await import('../../../app/app');
@@ -14,7 +14,7 @@ export async function loadHarness(fake: ReturnType<Awaited<typeof import('./fake
   const { createKey } = await import('../keys');
   const app: Hono<AppEnv> = createApp({
     featureRoutes: [
-      { basePath: '/sync', app: syncApp() },
+      { basePath: '/sync', app: syncApp(syncOptions) },
       { basePath: '/ingest', app: ingestApp(), auth: 'apiKey' },
     ],
   });

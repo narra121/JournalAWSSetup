@@ -5,9 +5,12 @@ import { contractSize } from '../import/parsers/mt';
 import { closedToTrade, importKey } from '../import/service';
 import { mtAssetClass, normalizeMtSymbol } from '../import/symbols';
 import type { AssetClass, ClosedTrade, Fill, NormalizedTrade, SourceId } from '../import/types';
+import { isPullPlatform, type PullPlatform } from './pull/types';
 
 export const PLATFORMS = ['mt5', 'mt4', 'ctrader', 'quantower', 'ninjatrader'] as const;
 export type Platform = (typeof PLATFORMS)[number];
+/** Add-on platforms (`PLATFORMS`) plus the server-pull ones; only `PLATFORMS` is accepted on /v1/ingest. */
+export type ConnPlatform = Platform | PullPlatform;
 export const CLOSED_PLATFORMS: readonly Platform[] = ['mt5', 'mt4', 'ctrader'];
 
 /** A problem with one item; the item is answered `rejected` and the rest of the request goes on. */
@@ -35,16 +38,17 @@ export const connectionRefOf = (platform: string, brokerServer: string, brokerAc
 /** CONTRACT §6: first 20 hex characters of the sha256 of the primary ledger key. */
 export const heldIdOf = (primaryKey: string): string => createHash('sha256').update(primaryKey).digest('hex').slice(0, 20);
 
-/** CONTRACT §4 ClosedItem → the NormalizedTrade file import would produce for the same position. */
-export function closedItemToTrade(raw: Record<string, any>, platform: Platform): NormalizedTrade {
-  const symbol = normalizeMtSymbol(text(raw.symbol, 'symbol', 50));
+/** CONTRACT §4 ClosedItem → the NormalizedTrade file import would produce for the same position. Pull connectors send their own symbol and asset class. */
+export function closedItemToTrade(raw: Record<string, any>, platform: ConnPlatform): NormalizedTrade {
+  const pulled = isPullPlatform(platform);
+  const symbol = pulled ? text(raw.symbol, 'symbol', 50).toUpperCase() : normalizeMtSymbol(text(raw.symbol, 'symbol', 50));
   const costs = (optNum(raw.commission, 'commission', 0) ?? 0) + (optNum(raw.swap, 'swap', 0) ?? 0) + (optNum(raw.fee, 'fee', 0) ?? 0);
   const sl = raw.stopLoss == null ? null : finite(raw.stopLoss, 'stopLoss');
   const tp = raw.takeProfit == null ? null : finite(raw.takeProfit, 'takeProfit');
   const contract = raw.contractSize == null ? contractSize(symbol) : positive(raw.contractSize, 'contractSize');
   const closed: ClosedTrade = {
     symbol,
-    assetClass: mtAssetClass(symbol),
+    assetClass: pulled && ASSET_CLASSES.includes(raw.assetClass) ? raw.assetClass : mtAssetClass(symbol),
     contractMultiplier: contract,
     side: side(raw.side),
     quantity: positive(raw.volume, 'volume'),

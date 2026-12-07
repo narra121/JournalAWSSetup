@@ -1,56 +1,22 @@
-import { GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand } from '@aws-sdk/lib-dynamodb';
 import { Hono } from 'hono';
-import { v4 as uuid } from 'uuid';
 import type { AppEnv } from '../../app/types';
-import { normalizeCurrency } from '../../shared/currency';
 import { ddb } from '../../shared/dynamo';
-import { loadFullRecords } from '../../shared/tradeRecords';
 import { fail, ok, readJson } from '../http';
-import { getConnection, listConnections, toConnectionView, updateConnection, type Connection } from './connections';
+import { bindingRequestProblem, isDate, notFound, resolveBinding } from './binding';
+import { getConnection, listConnections, toConnectionView, updateConnection } from './connections';
 import { discardHeld, getHeld, keepHeld, listHeld, toHeldView } from './held';
 import { keysApp } from './keysRoutes';
+import { pullApp, type PullRouteOptions } from './pull/pullRoutes';
+import { patchConnection } from './pull/store';
 
-const HISTORY = ['all', 'last_30_days', 'from_last_imported', 'from_date'] as const;
-type History = (typeof HISTORY)[number];
-const DAY = 86_400_000;
-const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`));
-
-export const syncBrokerAccountOf = (c: Pick<Connection, 'brokerServer' | 'brokerAccount'>) => `${c.brokerServer.toLowerCase()}|${c.brokerAccount}`;
-
-/** Newest open date among the account's keyed (imported) trades; the idempotency index holds live trades only. */
-async function newestImportedOpenDate(userId: string, accountId: string): Promise<string | undefined> {
-  const ids: Record<string, any>[] = [];
-  let startKey: Record<string, unknown> | undefined;
-  do {
-    const r = await ddb.send(
-      new QueryCommand({
-        TableName: process.env.TRADES_TABLE!,
-        IndexName: 'user-idempotency-gsi',
-        KeyConditionExpression: 'userId = :u AND begins_with(idempotencyKey, :p)',
-        ExpressionAttributeValues: { ':u': userId, ':p': `imp|${accountId}|` },
-        ExclusiveStartKey: startKey,
-      }),
-    );
-    ids.push(...(r.Items ?? []));
-    startKey = r.LastEvaluatedKey;
-  } while (startKey);
-  const full = await loadFullRecords(userId, ids);
-  return [...full.values()].map((t) => String(t.openDate)).sort().at(-1);
-}
-
-async function backfillFromFor(userId: string, accountId: string, history: History, fromDate: string | undefined, now: Date): Promise<string> {
-  if (history === 'all') return '1970-01-01T00:00:00Z';
-  if (history === 'last_30_days') return new Date(now.getTime() - 30 * DAY).toISOString();
-  if (history === 'from_date') return `${fromDate}T00:00:00Z`;
-  return (await newestImportedOpenDate(userId, accountId)) ?? new Date(now.getTime() - 7 * DAY).toISOString();
-}
-
-const notFound = (c: Parameters<typeof fail>[0], what: string) => fail(c, 404, 'NOT_FOUND', `We couldn't find that ${what}.`);
+export { syncBrokerAccountOf } from './binding';
 
 /** CONTRACT §2, §5, §6 */
-export function syncApp({ now = () => new Date() }: { now?: () => Date } = {}): Hono<AppEnv> {
+export function syncApp({ now = () => new Date(), pull = {} }: { now?: () => Date; pull?: Omit<PullRouteOptions, 'now'> } = {}): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   app.route('/', keysApp());
+  app.route('/pulls', pullApp({ now, ...pull }));
 
   app.get('/connections', async (c) => {
     const userId = c.get('userId');
@@ -61,58 +27,15 @@ export function syncApp({ now = () => new Date() }: { now?: () => Date } = {}): 
   app.post('/connections/:ref/bind', async (c) => {
     const userId = c.get('userId');
     const body = await readJson(c);
-    const { accountId, newAccountName, history, fromDate } = body ?? {};
-    const hasAccount = typeof accountId === 'string' && accountId.length > 0;
-    const hasName = typeof newAccountName === 'string' && newAccountName.trim().length > 0 && newAccountName.length <= 100;
-    if (hasAccount === hasName) return fail(c, 400, 'VALIDATION_ERROR', 'Send exactly one of accountId or newAccountName (up to 100 characters).');
-    if (!HISTORY.includes(history as History)) return fail(c, 400, 'VALIDATION_ERROR', `history must be one of ${HISTORY.join(', ')}.`);
-    if (history === 'from_date' && !isDate(fromDate)) return fail(c, 400, 'VALIDATION_ERROR', 'fromDate must be a date like 2026-12-01.');
+    const problem = bindingRequestProblem(body);
+    if (problem) return fail(c, 400, 'VALIDATION_ERROR', problem);
 
     const conn = await getConnection(userId, c.req.param('ref'));
     if (!conn) return notFound(c, 'connection');
-    const sync = syncBrokerAccountOf(conn);
-    const table = process.env.ACCOUNTS_TABLE!;
-
-    let targetId: string;
-    let accountName: string;
-    if (hasAccount) {
-      const acct = (await ddb.send(new GetCommand({ TableName: table, Key: { userId, accountId } }))).Item;
-      if (!acct) return notFound(c, 'account');
-      if (acct.syncBrokerAccount && acct.syncBrokerAccount !== sync) {
-        return fail(c, 409, 'BROKER_ACCOUNT_CONFLICT', `This account already syncs ${String(acct.syncBrokerAccount).replace('|', ' ')}. Pick another account or create a new one.`);
-      }
-      await ddb.send(
-        new UpdateCommand({
-          TableName: table,
-          Key: { userId, accountId },
-          UpdateExpression: 'SET #sync = :sync, #updatedAt = :now',
-          ConditionExpression: 'attribute_not_exists(#sync) OR #sync = :sync',
-          ExpressionAttributeNames: { '#sync': 'syncBrokerAccount', '#updatedAt': 'updatedAt' },
-          ExpressionAttributeValues: { ':sync': sync, ':now': now().toISOString() },
-        }),
-      ).catch((err) => {
-        if (err?.name === 'ConditionalCheckFailedException') throw Object.assign(new Error('conflict'), { conflict: true });
-        throw err;
-      });
-      targetId = accountId as string;
-      accountName = acct.name;
-    } else {
-      targetId = uuid();
-      accountName = (newAccountName as string).trim();
-      const at = now().toISOString();
-      await ddb.send(
-        new PutCommand({
-          TableName: table,
-          Item: {
-            userId, accountId: targetId, name: accountName, broker: conn.brokerName ?? conn.brokerServer, type: 'personal', status: 'active', balance: 0, initialBalance: 0,
-            currency: normalizeCurrency(conn.accountCurrency ?? 'USD') ?? 'USD', notes: null, tradeCount: 0, syncBrokerAccount: sync, createdAt: at, updatedAt: at,
-          },
-        }),
-      );
-    }
-
-    const backfillFrom = await backfillFromFor(userId, targetId, history as History, fromDate as string | undefined, now());
-    const updated = await updateConnection(userId, conn.connectionRef, { status: 'bound', accountId: targetId, accountName, backfillFrom });
+    if (conn.route === 'pull') return fail(c, 409, 'PULL_CONNECTION', 'This connection syncs with a broker token. Connect it again with a token to change its account.');
+    const binding = await resolveBinding(c, userId, conn, body!, now());
+    if ('response' in binding) return binding.response;
+    const updated = await updateConnection(userId, conn.connectionRef, { status: 'bound', accountId: binding.accountId, accountName: binding.accountName, backfillFrom: binding.backfillFrom });
     return ok(c, { connection: toConnectionView(updated) });
   });
 
@@ -121,6 +44,10 @@ export function syncApp({ now = () => new Date() }: { now?: () => Date } = {}): 
       const userId = c.get('userId');
       const conn = await getConnection(userId, c.req.param('ref'));
       if (!conn) return notFound(c, 'connection');
+      if (conn.route === 'pull') {
+        await patchConnection(userId, conn.connectionRef, { status, backfillFrom: null, needsToken: false }, ['cred', 'pullShard', 'nextPollAt']);
+        return ok(c, { connection: toConnectionView((await getConnection(userId, conn.connectionRef))!) });
+      }
       const updated = await updateConnection(userId, conn.connectionRef, { status, ...(status === 'disconnected' ? { backfillFrom: null } : {}) });
       return ok(c, { connection: toConnectionView(updated) });
     });
@@ -134,7 +61,10 @@ export function syncApp({ now = () => new Date() }: { now?: () => Date } = {}): 
     const conn = await getConnection(userId, c.req.param('ref'));
     if (!conn) return notFound(c, 'connection');
     if (conn.status !== 'bound') return fail(c, 409, 'CONNECTION_NOT_BOUND', 'Connect this account before requesting a backfill.');
-    const updated = await updateConnection(userId, conn.connectionRef, { backfillFrom: `${body!.fromDate}T00:00:00Z` });
+    const updated = await updateConnection(userId, conn.connectionRef, {
+      backfillFrom: `${body!.fromDate}T00:00:00Z`,
+      ...(conn.route === 'pull' && !conn.needsToken ? { pullShard: 'pull', nextPollAt: now().toISOString() } : {}),
+    });
     return ok(c, { connection: toConnectionView(updated) });
   });
 
@@ -166,6 +96,5 @@ export function syncApp({ now = () => new Date() }: { now?: () => Date } = {}): 
     return ok(c, { discarded: true });
   });
 
-  app.onError((err, c) => ((err as any).conflict ? fail(c, 409, 'BROKER_ACCOUNT_CONFLICT', 'This account already syncs a different broker account. Pick another account or create a new one.') : Promise.reject(err)));
   return app;
 }

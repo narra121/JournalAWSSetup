@@ -86,7 +86,7 @@ const EPS = 1e-9;
 
 function positionKey(f: Fill): string {
   const family = f.assetClass === 'stock' ? 'EQ' : f.assetClass;
-  return `${family}|${f.isin || f.symbol.toUpperCase()}`;
+  return `${family}|${f.isin || f.symbol.toUpperCase()}${f.account ? `|${f.account}` : ''}`;
 }
 
 /**
@@ -175,7 +175,7 @@ export function buildEpisodes(fills: Fill[], asOf?: string): RoundTripResult {
       o.lastFillId = f.tradeId;
       o.fillIds.add(f.tradeId);
     } else {
-      const { side: _s, quantity: _q, price: _p, time: _t, tradeId: _id, orderId: _o, charges: _c, ...instrument } = f;
+      const { side: _s, quantity: _q, price: _p, time: _t, tradeId: _id, orderId: _o, charges: _c, account: _a, ...instrument } = f;
       open.set(key, {
         side: f.side,
         lots: [{ qty, price: f.price, time: f.time, orderId: f.orderId ?? f.tradeId, charges: f.charges, fillQty: f.quantity }],

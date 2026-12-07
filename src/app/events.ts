@@ -4,6 +4,7 @@ import { handler as rebuildStats } from '../handlers/rebuild-stats-job/app';
 import { handlePreferenceChanges } from '../handlers/preference-changes/app';
 import { defaultWeeklyDeps, runLifecycleEmails, runWeeklyReports } from '../handlers/lifecycle-emails/app';
 import { handler as updateStats } from '../handlers/update-stats/app';
+import { runDuePulls } from '../features/sync/pull/poller';
 
 /** Single entry for every non-HTTP source: Cognito triggers, the Trades stream and scheduled `{job}` events. */
 export const handler = async (event: any, context?: any): Promise<any> => {
@@ -16,6 +17,7 @@ export const handler = async (event: any, context?: any): Promise<any> => {
   }
   if (event?.job === 'rebuild-stats') return rebuildStats();
   if (event?.job === 'lifecycle-emails') return runLifecycleEmails();
+  if (event?.job === 'sync-pull') return runDuePulls({ deps: { fetch, now: () => new Date(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }, msLeft: () => context?.getRemainingTimeInMillis?.() ?? Infinity });
   if (event?.job === 'weekly-insights') return runWeeklyReports(await defaultWeeklyDeps());
   throw new Error(`Unsupported event: ${JSON.stringify(event).slice(0, 200)}`);
 };

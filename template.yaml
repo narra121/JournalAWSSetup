@@ -703,6 +703,30 @@ Resources:
         - AttributeName: sk
           KeyType: RANGE
 
+  # Wraps the data keys that seal broker tokens stored for server pulls. Retained: deleting it makes every stored token unreadable.
+  PullCredentialKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub "TradeQut ${StageName} broker credentials for server pulls"
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdmin
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root"
+            Action: kms:*
+            Resource: "*"
+
+  PullCredentialKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/tradequt-${StageName}-pull-credentials"
+      TargetKeyId: !Ref PullCredentialKey
+
   IngestTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
@@ -717,11 +741,25 @@ Resources:
           AttributeType: S
         - AttributeName: key
           AttributeType: S
+        - AttributeName: pullShard
+          AttributeType: S
+        - AttributeName: nextPollAt
+          AttributeType: S
       KeySchema:
         - AttributeName: userId
           KeyType: HASH
         - AttributeName: key
           KeyType: RANGE
+      GlobalSecondaryIndexes:
+        # Sparse: only server-pull connections that are due to poll carry pullShard (src/features/sync/pull/store.ts).
+        - IndexName: pull-due-gsi
+          KeySchema:
+            - AttributeName: pullShard
+              KeyType: HASH
+            - AttributeName: nextPollAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: KEYS_ONLY
 
   ApiKeysTable:
     Type: AWS::DynamoDB::Table
@@ -852,6 +890,7 @@ Resources:
                   - !GetAtt AiDataTable.Arn
                   - !GetAtt UsageTable.Arn
                   - !GetAtt IngestTable.Arn
+                  - !Sub "${IngestTable.Arn}/index/*"
                   - !GetAtt ApiKeysTable.Arn
                   - !Sub "${ApiKeysTable.Arn}/index/*"
               - Sid: Buckets
@@ -896,6 +935,12 @@ Resources:
                 Condition:
                   StringEquals:
                     kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
+              - Sid: PullCredentials
+                Effect: Allow
+                Action:
+                  - kms:GenerateDataKey
+                  - kms:Decrypt
+                Resource: !GetAtt PullCredentialKey.Arn
               - Sid: Cognito
                 Effect: Allow
                 Action:
@@ -946,6 +991,7 @@ Resources:
           INGEST_TABLE: !Ref IngestTable
           API_KEYS_TABLE: !Ref ApiKeysTable
           INGEST_BACKFILL_DONE: !Ref IngestBackfillDone
+          PULL_KMS_KEY_ID: !GetAtt PullCredentialKey.Arn
           IMAGES_BUCKET: !Ref ImagesBucket
           ERROR_REPORTS_BUCKET: !Ref ErrorReportsBucket
           USER_POOL_ID: !Ref UserPool
@@ -1165,6 +1211,9 @@ Resources:
           IMAGES_BUCKET: !Ref ImagesBucket
           USER_PREFERENCES_TABLE: !Ref UserPreferencesTable
           USAGE_TABLE: !Ref UsageTable
+          INGEST_TABLE: !Ref IngestTable
+          INGEST_BACKFILL_DONE: !Ref IngestBackfillDone
+          PULL_KMS_KEY_ID: !GetAtt PullCredentialKey.Arn
           USER_POOL_ID_PARAM: !Sub "/tradequt/${Environment}/userPoolId"
           GEMINI_API_KEY_PARAM: !Ref GeminiApiKeyParamName
           GEMINI_REQUEST_TIMEOUT_MS: "55000"
@@ -1220,6 +1269,13 @@ Resources:
                 - !GetAtt AiDataTable.Arn
                 - !GetAtt UserPreferencesTable.Arn
                 - !GetAtt UsageTable.Arn
+                - !GetAtt IngestTable.Arn
+                - !Sub "${IngestTable.Arn}/index/*"
+            - Effect: Allow
+              Action:
+                - kms:GenerateDataKey
+                - kms:Decrypt
+              Resource: !GetAtt PullCredentialKey.Arn
             - Effect: Allow
               Action: sqs:SendMessage
               Resource: !GetAtt StatsDLQ.Arn
@@ -1268,6 +1324,12 @@ Resources:
             Schedule: cron(30 4 ? * MON *)
             Description: Weekly AI report for Pro and trial users
             Input: '{"job":"weekly-insights"}'
+        SyncPull:
+          Type: Schedule
+          Properties:
+            Schedule: rate(15 minutes)
+            Description: Server pulls from broker APIs (Dhan, IBKR Flex, OANDA) for connections that are due
+            Input: '{"job":"sync-pull"}'
 
   EventFunctionLogGroup:
     Type: AWS::Logs::LogGroup

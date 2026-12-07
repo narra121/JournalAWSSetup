@@ -71,7 +71,8 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
  * Writes a read-only user may still make: sign-out everywhere, billing, deleting the user account, the e-mail switches
- * (unsubscribe), and the analysis questions that are sent as POST but store nothing.
+ * (unsubscribe), the analysis questions that are sent as POST but store nothing, and disconnecting a sync connection
+ * (which deletes the stored broker token).
  */
 const EXEMPT_WRITES: [method: string, path: RegExp][] = [
   ['POST', /^\/v1\/auth\/logout-all$/],
@@ -80,6 +81,7 @@ const EXEMPT_WRITES: [method: string, path: RegExp][] = [
   ['*', /^\/v1\/subscriptions(\/|$)/],
   ['PUT', /^\/v1\/user\/notifications$/],
   ['POST', /^\/v1\/analysis\/(what-if|query)$/],
+  ['POST', /^\/v1\/sync\/connections\/[^/]+\/disconnect$/],
 ];
 
 export function isExemptWrite(method: string, path: string): boolean {

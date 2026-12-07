@@ -8,7 +8,7 @@ import { findCandidate } from './candidates';
 import type { Connection } from './connections';
 import { fillItemToFill, heldIdOf, ItemError, toStoredTrade } from './ingest';
 import { getHeld, putHeld, type HeldReason } from './held';
-import { deleteItems, keyStates, putItem, queryPrefix, saveKeyed } from './ledger';
+import { deleteItems, keyStates, putItem, queryPrefix, saveKeyed, type Channel } from './ledger';
 import { type ItemResult, type ItemStatus, mapConcurrently, refOf } from './results';
 
 const BROKER_PLANS: readonly string[] = ['zerodha', 'dhan', 'upstox', 'angelone', 'groww'];
@@ -30,9 +30,10 @@ const orphanTrade = (f: Fill, platform: string): NormalizedTrade => ({
  * A closing stock sale with no opening fill is an `orphan` once its IST day has ended; the builder reports it as
  * unmatched, which is the only case it can tell (a derivative sale from flat opens a short).
  */
-export async function processFills(userId: string, conn: Connection & { accountId: string }, items: Record<string, any>[], now: Date): Promise<ItemResult[]> {
+export async function processFills(userId: string, conn: Connection & { accountId: string }, items: Record<string, any>[], now: Date, channel: Channel = 'addon'): Promise<ItemResult[]> {
   const { accountId, platform } = conn;
-  const broker = conn.brokerServer.toLowerCase();
+  // NinjaTrader mints the execution id whatever the data connection, so its keys match an Executions-file import (CONTRACT §10).
+  const broker = platform === 'ninjatrader' ? 'ninjatrader' : conn.brokerServer.toLowerCase();
   const out: ItemResult[] = items.map((raw) => ({ ref: refOf(raw), status: 'rejected' as const }));
   const bySymbol = new Map<string, { i: number; fill: Fill }[]>();
   items.forEach((raw, i) => {
@@ -94,7 +95,7 @@ export async function processFills(userId: string, conn: Connection & { accountI
       };
       const hold = async (reason: HeldReason, candidateTradeId: string | null): Promise<Omit<ItemResult, 'ref'>> => {
         const heldId = heldIdOf(primary);
-        if (!(await getHeld(userId, heldId))) await putHeld(userId, { heldId, accountId, connectionRef: conn.connectionRef, reason, trade, candidateTradeId, keys, channel: 'addon' });
+        if (!(await getHeld(userId, heldId))) await putHeld(userId, { heldId, accountId, connectionRef: conn.connectionRef, reason, trade, candidateTradeId, keys, channel });
         return { status: 'held' };
       };
 
@@ -108,7 +109,7 @@ export async function processFills(userId: string, conn: Connection & { accountI
         const candidate = await findCandidate(userId, accountId, trade, [platform, broker]);
         if (candidate) res = await hold('possible_duplicate', candidate);
         else {
-          const saved = await saveKeyed(userId, toStoredTrade(userId, accountId, trade, primary), keys, 'addon');
+          const saved = await saveKeyed(userId, toStoredTrade(userId, accountId, trade, primary), keys, channel);
           res = saved.status === 'created' ? { status: 'created', tradeId: saved.tradeId } : { status: saved.status, ...(saved.tradeId ? { tradeId: saved.tradeId } : {}) };
         }
       }
@@ -126,7 +127,7 @@ export async function processFills(userId: string, conn: Connection & { accountI
       const key = plainKey(f);
       const heldId = heldIdOf(key);
       if (!(await getHeld(userId, heldId))) {
-        await putHeld(userId, { heldId, accountId, connectionRef: conn.connectionRef, reason: 'orphan', trade: orphanTrade(f, platform), candidateTradeId: null, keys: [key], channel: 'addon' });
+        await putHeld(userId, { heldId, accountId, connectionRef: conn.connectionRef, reason: 'orphan', trade: orphanTrade(f, platform), candidateTradeId: null, keys: [key], channel });
       }
       set(id, { status: 'orphan' });
     }
