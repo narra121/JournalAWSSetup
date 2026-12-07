@@ -76,7 +76,7 @@ outputs and `aws dynamodb list-tables` show them. The sample table names in `.en
   `lifecycle_email_failed` / `payment_failed_email_error`.
 - **Abuse or traffic spike:** the endpoint caps requests (`ThrottleConfig` `RateLimit` 100/s dev, 300/s prod) and environments (`MaxEnvironments`); raise in
   `ApiEndpoint` in the template. Each signed-in user is also held to 600 requests per 60 s (`user:<sub>` items in the RateLimit table, answer
-  429 `RATE_LIMITED`; `src/app/http/rate-limit.ts`), so one account cannot use the whole endpoint budget. A CloudFront WAF rate-based rule is the next step when abuse is seen; `template.yaml` has no web ACL today.
+  429 `RATE_LIMITED`; `src/app/http/rate-limit.ts`), so one account cannot use the whole endpoint budget. There is no WAF web ACL on purpose: it bills a fixed monthly fee with no free tier, and the stack uses only services that stay free until their free-tier limits are passed.
 
 ## Secrets and keys
 
