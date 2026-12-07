@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ibkrConnector, nextIbkrPoll, parseFlexTrades, verifyIbkr } from '../pull/ibkr';
 import { TokenError, TransientError, type PullState } from '../pull/types';
-import { BOND, CANCEL, fail, FUT_BUY, IN_PROGRESS, ORDER_LEVEL, OPT_BUY, OTHER_ACCOUNT, REBATE, SEND_OK, statement, STK_BUY, STK_SELL, TOKEN_EXPIRED, TOKEN_INVALID } from './fixtures/ibkr';
+import { BOND, CANCEL, fail, FUT_BUY, IN_PROGRESS, INVALID_REQUEST, ORDER_LEVEL, OPT_BUY, OTHER_ACCOUNT, REBATE, SEND_OK, statement, STK_BUY, STK_SELL, TOKEN_EXPIRED, TOKEN_INVALID } from './fixtures/ibkr';
 import { depsAt, mockFetch } from './pullHelpers';
 
 const NOW = '2026-12-02T09:30:00Z';
@@ -98,9 +98,19 @@ describe('ibkrConnector.poll', () => {
     expect(m.calls[0].url).toMatch(/SendRequest/);
   });
 
-  it.each([[TOKEN_EXPIRED], [TOKEN_INVALID], [fail(1013, 'IP restriction.')], [fail(1014, 'Query is invalid.')], [fail(1020, 'Invalid request or unable to validate request.')]])('raises TokenError on a refused credential (%s)', async (body) => {
+  it.each([[TOKEN_EXPIRED], [TOKEN_INVALID], [fail(1013, 'IP restriction.')], [fail(1014, 'Query is invalid.')]])('raises TokenError on a refused credential (%s)', async (body) => {
     const m = mockFetch([[SEND, { text: body }]]);
     await expect(ibkrConnector.poll({ state: state(), credential: cred, deps: depsAt(NOW, m.fetch) })).rejects.toBeInstanceOf(TokenError);
+  });
+
+  it('retries a poll answered 1020: the stored token already passed connect', async () => {
+    const m = mockFetch([[SEND, { text: INVALID_REQUEST }]]);
+    await expect(ibkrConnector.poll({ state: state(), credential: cred, deps: depsAt(NOW, m.fetch) })).rejects.toBeInstanceOf(TransientError);
+  });
+
+  it('refuses a token answered 1020 on connect, token update and test', async () => {
+    const m = mockFetch([[SEND, { text: INVALID_REQUEST }]]);
+    await expect(verifyIbkr(cred, depsAt(NOW, m.fetch))).rejects.toBeInstanceOf(TokenError);
   });
 
   it('raises TransientError on the rate limit and never puts the token in the message', async () => {

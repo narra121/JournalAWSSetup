@@ -14,6 +14,8 @@ export const fail = (code: number, message: string, status = 'Fail') =>
 export const IN_PROGRESS = fail(1019, 'Statement generation in progress. Please try again shortly.', 'Warn');
 export const TOKEN_EXPIRED = fail(1012, 'Token has expired.');
 export const TOKEN_INVALID = fail(1015, 'Token is invalid.');
+/** Seen live on api-dev for a malformed token (2026-12-07). */
+export const INVALID_REQUEST = fail(1020, 'Invalid request or unable to validate request.');
 
 const trade = (a: Record<string, string>) => `<Trade ${Object.entries({ accountId: 'U1234567', currency: 'USD', levelOfDetail: 'EXECUTION', transactionType: 'ExchTrade', ...a }).map(([k, v]) => `${k}="${v}"`).join(' ')} />`;
 

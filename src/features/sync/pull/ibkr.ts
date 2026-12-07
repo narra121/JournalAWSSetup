@@ -21,8 +21,9 @@ const REFUSED: Record<string, string> = {
   '1013': 'The Flex token is restricted to another IP address. Remove the IP restriction on the token in Client Portal.',
   '1014': 'IBKR says the Flex query ID is invalid.',
   '1015': 'IBKR says the Flex token is invalid.',
-  '1020': 'IBKR could not validate the request. Check the Flex token and query ID.',
 };
+/** 1020 is IBKR's answer to a malformed token, so it refuses a pasted one; on a poll the token already passed, so it is retried. */
+const REFUSED_ON_VERIFY: Record<string, string> = { ...REFUSED, '1020': 'IBKR could not validate the request. Check the Flex token and query ID.' };
 /** "Try again shortly" answers to GetStatement: the statement exists but is not ready. */
 const NOT_READY = new Set(['1001', '1004', '1005', '1006', '1007', '1008', '1009', '1019', '1021']);
 
@@ -111,10 +112,10 @@ export function nextIbkrPoll(now: Date): string {
 const tag = (xml: string, name: string) => new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml)?.[1];
 
 /** A refused credential or a vendor error from a Status/ErrorCode answer; returns the reply when it is a success. */
-function checked(xml: string, whenNotReady?: 'pending'): { ready: boolean; code?: string } {
+function checked(xml: string, whenNotReady?: 'pending', refused = REFUSED): { ready: boolean; code?: string } {
   const code = tag(xml, 'ErrorCode');
   if (!code && tag(xml, 'Status') !== 'Fail') return { ready: true, code: tag(xml, 'ReferenceCode') };
-  if (REFUSED[code ?? '']) throw new TokenError(REFUSED[code!]);
+  if (refused[code ?? '']) throw new TokenError(refused[code!]);
   if (whenNotReady && NOT_READY.has(code ?? '')) return { ready: false };
   throw new TransientError(`IBKR: ${(tag(xml, 'ErrorMessage') ?? `error ${code}`).slice(0, 200)}`);
 }
@@ -122,9 +123,9 @@ function checked(xml: string, whenNotReady?: 'pending'): { ready: boolean; code?
 const qs = (t: string, q: string, extra = '') => `t=${encodeURIComponent(t)}&q=${encodeURIComponent(q)}&v=3${extra}`;
 const headers = { 'User-Agent': USER_AGENT };
 
-async function sendRequest(cred: IbkrCredential, deps: PullDeps, from: string, to: string): Promise<string> {
+async function sendRequest(cred: IbkrCredential, deps: PullDeps, from: string, to: string, refused = REFUSED): Promise<string> {
   const r = await send(deps, 'IBKR', `${BASE}/SendRequest?${qs(cred.token, cred.queryId, `&fd=${ymd(from)}&td=${ymd(to)}`)}`, headers);
-  const c = checked(r.text);
+  const c = checked(r.text, undefined, refused);
   if (!c.code) throw new TransientError('IBKR returned no reference code. Will retry.');
   return c.code;
 }
@@ -140,7 +141,7 @@ async function getStatement(cred: IbkrCredential, deps: PullDeps, code: string):
 /** SendRequest only: proves the token and query ID without waiting for a statement. */
 export async function verifyIbkr(cred: IbkrCredential, deps: PullDeps): Promise<void> {
   const today = deps.now().toISOString().slice(0, 10);
-  await sendRequest(cred, deps, addDays(today, -1), today);
+  await sendRequest(cred, deps, addDays(today, -1), today, REFUSED_ON_VERIFY);
 }
 
 export const ibkrConnector: Connector<IbkrCredential> = {
