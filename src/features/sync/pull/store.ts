@@ -52,15 +52,19 @@ export async function putPullConnection(p: NewPullConnection): Promise<Connectio
   return r.Attributes as Connection;
 }
 
-/** What a poll saw when it started: its writes apply only while the connection is still bound and holds that credential (`cred.iv`). */
+/**
+ * What a poll saw: its writes apply only while the connection is still bound and holds that credential (`cred.iv`) and, when `claimedUntil` is
+ * given, while `nextPollAt` is still the value the poll's claim wrote, so any user write to the schedule (backfill, token, test) supersedes the poll.
+ */
 export interface PollGuard {
   iv: string;
+  claimedUntil?: string;
 }
 
 /** SET and REMOVE fields of an existing connection; false when it no longer exists or the `guard` no longer holds. */
 export async function patchConnection(userId: string, ref: string, set: Record<string, unknown>, remove: string[] = [], guard?: PollGuard): Promise<boolean> {
   const names = [...Object.keys(set), ...remove];
-  const values: Record<string, unknown> = { ...Object.fromEntries(Object.entries(set).map(([n, v]) => [`:${n}`, v])), ...(guard ? { ':guardBound': 'bound', ':guardIv': guard.iv } : {}) };
+  const values: Record<string, unknown> = { ...Object.fromEntries(Object.entries(set).map(([n, v]) => [`:${n}`, v])), ...(guard ? { ':guardBound': 'bound', ':guardIv': guard.iv, ...(guard.claimedUntil ? { ':guardUntil': guard.claimedUntil } : {}) } : {}) };
   const expr = [Object.keys(set).length ? `SET ${Object.keys(set).map((n) => `#${n} = :${n}`).join(', ')}` : '', remove.length ? `REMOVE ${remove.map((n) => `#${n}`).join(', ')}` : ''].filter(Boolean).join(' ');
   try {
     await ddb.send(
@@ -68,8 +72,8 @@ export async function patchConnection(userId: string, ref: string, set: Record<s
         TableName: table(),
         Key: { userId, key: connKey(ref) },
         UpdateExpression: expr,
-        ConditionExpression: guard ? 'attribute_exists(#connectionRef) AND #guardStatus = :guardBound AND #guardCred.#guardIv = :guardIv' : 'attribute_exists(#connectionRef)',
-        ExpressionAttributeNames: { ...Object.fromEntries(names.map((n) => [`#${n}`, n])), '#connectionRef': 'connectionRef', ...(guard ? { '#guardStatus': 'status', '#guardCred': 'cred', '#guardIv': 'iv' } : {}) },
+        ConditionExpression: guard ? `attribute_exists(#connectionRef) AND #guardStatus = :guardBound AND #guardCred.#guardIv = :guardIv${guard.claimedUntil ? ' AND #guardNext = :guardUntil' : ''}` : 'attribute_exists(#connectionRef)',
+        ExpressionAttributeNames: { ...Object.fromEntries(names.map((n) => [`#${n}`, n])), '#connectionRef': 'connectionRef', ...(guard ? { '#guardStatus': 'status', '#guardCred': 'cred', '#guardIv': 'iv', ...(guard.claimedUntil ? { '#guardNext': 'nextPollAt' } : {}) } : {}) },
         ...(Object.keys(values).length ? { ExpressionAttributeValues: values } : {}),
       }),
     );

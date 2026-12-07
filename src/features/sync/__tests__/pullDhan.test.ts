@@ -178,3 +178,26 @@ describe('dhanConnector: an incomplete answer is never read as the end of the da
     await expect(poll(m, {}, { ...depsAt(NOW, m.fetch), msLeft: () => (m.calls.length >= 1 ? 10_000 : 600_000) })).rejects.toBeInstanceOf(TransientError);
   });
 });
+
+describe('dhanConnector: a slice over the page cap is halved', () => {
+  const days = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 86_400_000 + 1;
+  /** Any slice longer than four days never runs out of pages; shorter ones hold one row. */
+  const busy = () => mockFetch([[TRADES, (n, url) => {
+    const [, from, to] = /trades\/([\d-]+)\/([\d-]+)\//.exec(url)!;
+    return { body: days(from, to) > 4 ? [{ ...EQUITY_BUY, exchangeTradeId: `${url}${n}` }] : n === 0 || /\/0$/.test(url) ? [EQUITY_BUY] : [] };
+  }]]);
+
+  it('retries with half the days until the slice fits, then carries on after it', async () => {
+    const m = busy();
+    const r = await dhanConnector.poll({ state: state({ backfillFrom: '2026-11-01T00:00:00Z' }), credential: cred, deps: depsAt(NOW, m.fetch) });
+    expect(r.items.length).toBeGreaterThan(0);
+    expect(r.more).toBe(true);
+    expect((r.cursor!.sweepFrom as string) > '2026-11-04').toBe(true);
+  });
+
+  it('gives up with a TransientError only when a single day is over the cap', async () => {
+    const m = mockFetch([[TRADES, (n, url) => ({ body: [{ ...EQUITY_BUY, exchangeTradeId: `${url}${n}` }] })]]);
+    await expect(dhanConnector.poll({ state: state(), credential: cred, deps: depsAt(NOW, m.fetch) })).rejects.toBeInstanceOf(TransientError);
+    expect(m.calls.at(-1)!.url).toMatch(/trades\/(\d{4}-\d{2}-\d{2})\/\1\//);
+  });
+});

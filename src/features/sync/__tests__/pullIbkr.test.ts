@@ -177,3 +177,14 @@ describe('ibkrConnector: an outage is not an empty statement', () => {
     expect(r.cursor).toEqual({ from: '2026-12-02' });
   });
 });
+
+describe('verifyIbkr on a stored token', () => {
+  it('treats 1020 as a retry, not a refusal, when the token already passed connect', async () => {
+    const m = mockFetch([[SEND, { text: INVALID_REQUEST }]]);
+    await expect(verifyIbkr(cred, depsAt(NOW, m.fetch), false)).rejects.toBeInstanceOf(TransientError);
+  });
+  it('still refuses a revoked stored token', async () => {
+    const m = mockFetch([[SEND, { text: TOKEN_INVALID }]]);
+    await expect(verifyIbkr(cred, depsAt(NOW, m.fetch), false)).rejects.toBeInstanceOf(TokenError);
+  });
+});

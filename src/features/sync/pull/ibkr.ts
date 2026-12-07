@@ -134,14 +134,15 @@ async function sendRequest(cred: IbkrCredential, deps: PullDeps, from: string, t
 async function getStatement(cred: IbkrCredential, deps: PullDeps, code: string): Promise<string | null> {
   const r = await send(deps, 'IBKR', `${BASE}/GetStatement?${qs(cred.token, code)}`, headers);
   if (!checked(r.text, 'pending').ready) return null;
-  if (!/<FlexQueryResponse[s>]|<FlexStatement[s>]/.test(r.text)) throw new TransientError('IBKR returned no statement. Will retry.');
+  if (!/<FlexQueryResponse[\s>]|<FlexStatement[\s>]/.test(r.text)) throw new TransientError('IBKR returned no statement. Will retry.');
   return r.text;
 }
 
 /** SendRequest only: proves the token and query ID without waiting for a statement. */
-export async function verifyIbkr(cred: IbkrCredential, deps: PullDeps): Promise<void> {
+/** `strict` also refuses 1020 (a malformed pasted token); a stored token that already passed connect is checked with `strict` false. */
+export async function verifyIbkr(cred: IbkrCredential, deps: PullDeps, strict = true): Promise<void> {
   const today = deps.now().toISOString().slice(0, 10);
-  await sendRequest(cred, deps, addDays(today, -1), today, REFUSED_ON_VERIFY);
+  await sendRequest(cred, deps, addDays(today, -1), today, strict ? REFUSED_ON_VERIFY : REFUSED);
 }
 
 export const ibkrConnector: Connector<IbkrCredential> = {

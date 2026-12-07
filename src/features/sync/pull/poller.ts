@@ -74,17 +74,19 @@ async function pollOne(userId: string, key: string, opts: PollerOptions, log: Re
     return 'skipped';
   }
   if (!conn.nextPollAt || conn.nextPollAt > now.toISOString()) return 'skipped';
-  if (!(await claim(userId, ref, conn.nextPollAt, new Date(now.getTime() + CLAIM_MS).toISOString()))) return 'skipped';
+  const claimedUntil = new Date(now.getTime() + CLAIM_MS).toISOString();
+  if (!(await claim(userId, ref, conn.nextPollAt, claimedUntil))) return 'skipped';
 
-  let guard: PollGuard = { iv: conn.cred?.iv ?? '' };
+  let iv = conn.cred?.iv ?? '';
   /** A write of this poll; Superseded when the connection changed under it. */
-  const write = async (set: Record<string, unknown>, remove: string[] = []) => {
+  const write = async (set: Record<string, unknown>, remove: string[] = [], guard: PollGuard = { iv, claimedUntil }) => {
     if (!(await patchConnection(userId, ref, set, remove, guard))) throw new Superseded();
   };
+  // A renewed token is stored whatever else changed: only a disconnect or a new token (status, iv) drops it.
   const onRenewed = async (renewed: Credential, expiresAt: string | null) => {
     const cred = await sealCredential({ userId, connectionRef: ref }, renewed, opts.kms);
-    await write({ cred, tokenExpiresAt: expiresAt });
-    guard = { iv: cred.iv };
+    await write({ cred, tokenExpiresAt: expiresAt }, [], { iv });
+    iv = cred.iv;
   };
   const deps: PullDeps = { ...opts.deps, msLeft: opts.msLeft, onRenewed };
 

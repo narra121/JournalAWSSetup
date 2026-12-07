@@ -1,6 +1,6 @@
 import { contractInstrument } from '../../import/symbols';
 import { istDate } from '../../import/table';
-import { addDays, MIN_MS_LEFT, send } from './http';
+import { addDays, DAY_MS, MIN_MS_LEFT, send } from './http';
 import { TokenError, TransientError, type Connector, type DhanCredential, type PollResult, type PullDeps } from './types';
 
 const BASE = 'https://api.dhan.co/v2';
@@ -110,6 +110,9 @@ async function renew(cred: DhanCredential, deps: PullDeps): Promise<{ credential
   return { credential: { ...cred, accessToken: body.accessToken }, tokenExpiresAt: expires };
 }
 
+/** A slice that still has pages at the cap: the caller retries it with fewer days. */
+class TooManyPages extends TransientError {}
+
 /** Ledger keys carry the trading day, so the same exchange trade id on two days is two fills. */
 const rowKey = (r: Record<string, any>) => `${String(r.exchangeTime ?? '').slice(0, 10)}|${r.exchangeTradeId}`;
 
@@ -117,7 +120,7 @@ const rowKey = (r: Record<string, any>) => `${String(r.exchangeTime ?? '').slice
 async function fetchRange(cred: DhanCredential, deps: PullDeps, from: string, to: string): Promise<Record<string, any>[]> {
   const rows = new Map<string, Record<string, any>>();
   for (let page = 0; ; page++) {
-    if (page >= MAX_PAGES) throw new TransientError('Dhan returned more pages than expected. Will retry.');
+    if (page >= MAX_PAGES) throw new TooManyPages('Dhan returned more pages than expected. Will retry.');
     if (page > 0 && (deps.msLeft?.() ?? Infinity) < MIN_MS_LEFT) throw new TransientError('Ran out of time reading Dhan trades. Will retry.');
     const body = await get(deps, `/trades/${from}/${to}/${page}`, authHeaders(cred));
     if (!Array.isArray(body)) throw new TransientError('Dhan returned an unexpected answer. Will retry.');
@@ -158,8 +161,16 @@ export const dhanConnector: Connector<DhanCredential> = {
     const rows: Record<string, any>[] = [];
     let slices = 0;
     while (from <= today && slices < SLICES_PER_POLL && rows.length < 100 && (slices === 0 || (deps.msLeft?.() ?? Infinity) >= MIN_MS_LEFT)) {
-      const to = addDays(from, SLICE_DAYS - 1) < today ? addDays(from, SLICE_DAYS - 1) : today;
-      rows.push(...(await fetchRange(cred, deps, from, to)));
+      let to = addDays(from, SLICE_DAYS - 1) < today ? addDays(from, SLICE_DAYS - 1) : today;
+      for (;;) {
+        try {
+          rows.push(...(await fetchRange(cred, deps, from, to)));
+          break;
+        } catch (err) {
+          if (!(err instanceof TooManyPages) || to === from) throw err;
+          to = addDays(from, Math.ceil(((Date.parse(to) - Date.parse(from)) / DAY_MS + 1) / 2) - 1);
+        }
+      }
       from = addDays(to, 1);
       slices++;
     }

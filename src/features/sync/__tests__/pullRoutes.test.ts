@@ -8,7 +8,7 @@ const { loadHarness } = await import('./harness');
 const { connectionRefOf } = await import('../ingest');
 const { openCredential } = await import('../pull/crypto');
 const { DH901 } = await import('./fixtures/dhan');
-const { SEND_OK, TOKEN_INVALID } = await import('./fixtures/ibkr');
+const { INVALID_REQUEST, SEND_OK, TOKEN_INVALID } = await import('./fixtures/ibkr');
 const { ACCOUNT, ACCOUNTS, SUMMARY, TWO_ACCOUNTS } = await import('./fixtures/oanda');
 const { mockFetch, fakeKms } = await import('./pullHelpers');
 
@@ -222,6 +222,16 @@ describe('POST /sync/pulls/:ref/test', () => {
     net = mockFetch([[/trades/, { status: 500, body: {} }]]);
     expect((await user('POST', `/pulls/${DHAN_REF}/test`)).status).toBe(502);
     expect(conn(DHAN_REF).needsToken).toBe(false);
+  });
+
+  it('IBKR answering 1020 to a stored token is a broker problem, not a refused token', async () => {
+    net = mockFetch([[/SendRequest/, { text: SEND_OK }]]);
+    await user('POST', '/pulls/connect', IBKR);
+    const ref = connectionRefOf('ibkr', 'ibkr', 'U1234567');
+    net = mockFetch([[/SendRequest/, { text: INVALID_REQUEST }]]);
+    const r = await user('POST', `/pulls/${ref}/test`);
+    expect(r.status).toBe(502);
+    expect(conn(ref)).toMatchObject({ needsToken: false, pullShard: 'pull' });
   });
 
   it('is 409 once disconnected and 404 for an unknown connection', async () => {

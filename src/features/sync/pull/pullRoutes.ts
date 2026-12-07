@@ -155,7 +155,7 @@ export function pullApp({ now = () => new Date(), fetch: fetchFn = fetch, kms }:
       const credential = await openCredential<Credential>({ userId, connectionRef: conn.connectionRef }, conn.cred!, kms);
       let tokenExpiresAt = conn.tokenExpiresAt ?? null;
       if (platform === 'dhan') await verifyDhan(credential as any, deps());
-      else if (platform === 'ibkr') await verifyIbkr(credential as any, deps());
+      else if (platform === 'ibkr') await verifyIbkr(credential as any, deps(), false);
       else await oandaSummary(credential as any, deps());
       return ok(c, { ok: true, tokenExpiresAt });
     } catch (err) {

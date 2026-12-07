@@ -337,3 +337,45 @@ describe('runDuePulls: concurrency and stale writes', () => {
     expect(conn(DHAN_REF).cursor).toBeNull();
   });
 });
+
+describe('runDuePulls: a user action on the schedule supersedes the poll in flight', () => {
+  const renewal = { body: { accessToken: 'renewed-token', expiryTime: '2026-11-14T15:30:00.000' } };
+  const duringRequest = (pattern: RegExp, inner: typeof fetch, during: () => Promise<unknown>) =>
+    (async (url: any, init: any) => {
+      if (pattern.test(String(url))) await during();
+      return inner(url, init);
+    }) as typeof fetch;
+
+  it('a backfill asked during a poll is kept and the connection stays due', async () => {
+    await seedDhan();
+    const backfill = () => patchConnection('u1', DHAN_REF, { backfillFrom: '2026-10-01T00:00:00Z', pullShard: 'pull', nextPollAt: NOW });
+    await run(duringRequest(/trades/, dhanFetch().fetch, backfill));
+    expect(conn(DHAN_REF)).toMatchObject({ backfillFrom: '2026-10-01T00:00:00Z', nextPollAt: NOW, pullShard: 'pull' });
+  });
+
+  it('a test that flags the token during a poll leaves needsToken and the unscheduling alone', async () => {
+    await seedDhan();
+    const flagged = () => patchConnection('u1', DHAN_REF, { needsToken: true, lastError: 'refused' }, ['pullShard', 'nextPollAt']);
+    await run(duringRequest(/trades/, dhanFetch().fetch, flagged));
+    const c = conn(DHAN_REF);
+    expect(c).toMatchObject({ needsToken: true, lastError: 'refused' });
+    expect(c.pullShard).toBeUndefined();
+    expect(c.nextPollAt).toBeUndefined();
+  });
+
+  it('a failed poll does not undo a schedule change either', async () => {
+    await seedDhan();
+    const backfill = () => patchConnection('u1', DHAN_REF, { pullShard: 'pull', nextPollAt: NOW });
+    await run(duringRequest(/trades/, mockFetch([[/trades/, { status: 503, body: {} }]]).fetch, backfill));
+    expect(conn(DHAN_REF)).toMatchObject({ nextPollAt: NOW, failCount: 0 });
+  });
+
+  it('a renewed token is still stored when the schedule changed while it was renewed', async () => {
+    await seedDhan({ tokenExpiresAt: '2026-11-13T12:00:00Z' });
+    const backfill = () => patchConnection('u1', DHAN_REF, { backfillFrom: '2026-10-01T00:00:00Z', nextPollAt: NOW });
+    await run(duringRequest(/RenewToken/, mockFetch([[/RenewToken/, renewal], [/trades/, { body: [] }]]).fetch, backfill));
+    const c = conn(DHAN_REF);
+    expect(await openCredential({ userId: 'u1', connectionRef: DHAN_REF }, c.cred, kms)).toEqual({ clientId: '1000000132', accessToken: 'renewed-token' });
+    expect(c).toMatchObject({ backfillFrom: '2026-10-01T00:00:00Z', nextPollAt: NOW });
+  });
+});
