@@ -177,6 +177,7 @@ No secret value is stored in this repo or in `template.yaml`. The template passe
 | `/tradequt/<env>/adConfig` | `AdConfigParamName` / `AD_CONFIG_PARAM` | `get-ad-config` and `admin-get-config` (read), `admin-update-config` (write; the web role has `ssm:PutParameter` on this one name) | Ad placement JSON |
 | `/tradequt/adminSecret`, `/tradequt/adminJwtSecret` (dev defaults; prod under `/tradequt/prod/`) | `AdminSecretParamName`, `AdminJwtSecretParamName` | `admin-login`, `admin-authorizer` | Admin password and JWT signing key |
 | `/tradequt/<env>/userPoolId` | env `USER_POOL_ID_PARAM` (Event Function) | `src/shared/email.ts` | Created by the stack (`UserPoolIdParam`); lets the Event Function look up a user's e-mail without a circular template reference |
+| `/tradequt/<env>/pullMasterKey` | env `PULL_MASTER_KEY_PARAM` (both functions) | `src/features/sync/pull/crypto.ts` (read once per container) | 32 random bytes, base64: the key sealing broker tokens for server pulls. Created by hand, not by the stack |
 
 ## 6. Domain modules
 

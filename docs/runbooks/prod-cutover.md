@@ -30,6 +30,7 @@ fail for 1–2 minutes (alias TTL 60 s).
    `VITE_EXTRACT_TRADES_URL`, then `rg "lambda-url" dist/assets` finds nothing. Only then remove `LegacyExtractFunction` from dev.
 3. Stripe live objects exist (see `stripe-live.md`) and `/tradequt/prod/stripe/price/pro_*` + `portalConfigId` are in SSM.
 4. Prod admin secrets exist at `/tradequt/prod/adminSecret` and `/tradequt/prod/adminJwtSecret`.
+   `/tradequt/prod/pullMasterKey` exists (SecureString, 32 random bytes in base64): server pulls seal broker tokens with it.
 5. SES identity for the From domain exists; otherwise e-mails fail but nothing else is affected.
 6. Tooling: `pip install "aws-sam-cli>=1.172.1" "cfn-lint>=1.60.0"`, bun 1.3.x, AWS profile `personal` (or CI keys).
 7. The artifacts stack exists: `aws cloudformation describe-stacks --stack-name tradequt-artifacts` (created 2026-11-11).

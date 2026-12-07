@@ -85,6 +85,7 @@ outputs and `aws dynamodb list-tables` show them. The sample table names in `.en
 | `/tradequt/<env>/stripeSecretKey`, `/tradequt/<env>/stripeWebhookSecret` | SSM SecureString | roll in Stripe, `put-parameter --overwrite`; caches refresh within 15 min (restart not needed) |
 | `/tradequt/openrouterApiKey` (default AI provider), `/tradequt/geminiApiKey` (used when `AiProvider` is `gemini`) | SSM SecureString | same; the AI key cache is 1 hour |
 | `/tradequt/adminSecret`, `/tradequt/adminJwtSecret` (dev defaults); `/tradequt/prod/adminSecret`, `/tradequt/prod/adminJwtSecret` (prod, required by `scripts/deploy.mjs`) | SSM SecureString | changing the JWT secret signs every admin out; cache 15 min |
+| `/tradequt/<env>/pullMasterKey` (32 random bytes, base64; seals broker tokens for server pulls) | SSM SecureString | do not rotate: a new value makes every stored broker token unreadable and each user must paste theirs again |
 | GitHub repository secrets | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (used by `deploy.yml` and `deploy-prod-manual.yml`) | rotate in IAM |
 
 ## Cost drivers
