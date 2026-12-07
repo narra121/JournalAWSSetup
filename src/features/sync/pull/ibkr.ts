@@ -21,6 +21,7 @@ const REFUSED: Record<string, string> = {
   '1013': 'The Flex token is restricted to another IP address. Remove the IP restriction on the token in Client Portal.',
   '1014': 'IBKR says the Flex query ID is invalid.',
   '1015': 'IBKR says the Flex token is invalid.',
+  '1020': 'IBKR could not validate the request. Check the Flex token and query ID.',
 };
 /** "Try again shortly" answers to GetStatement: the statement exists but is not ready. */
 const NOT_READY = new Set(['1001', '1004', '1005', '1006', '1007', '1008', '1009', '1019', '1021']);

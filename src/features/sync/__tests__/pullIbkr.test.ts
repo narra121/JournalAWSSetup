@@ -98,7 +98,7 @@ describe('ibkrConnector.poll', () => {
     expect(m.calls[0].url).toMatch(/SendRequest/);
   });
 
-  it.each([[TOKEN_EXPIRED], [TOKEN_INVALID], [fail(1013, 'IP restriction.')], [fail(1014, 'Query is invalid.')]])('raises TokenError on a refused credential (%s)', async (body) => {
+  it.each([[TOKEN_EXPIRED], [TOKEN_INVALID], [fail(1013, 'IP restriction.')], [fail(1014, 'Query is invalid.')], [fail(1020, 'Invalid request or unable to validate request.')]])('raises TokenError on a refused credential (%s)', async (body) => {
     const m = mockFetch([[SEND, { text: body }]]);
     await expect(ibkrConnector.poll({ state: state(), credential: cred, deps: depsAt(NOW, m.fetch) })).rejects.toBeInstanceOf(TokenError);
   });
