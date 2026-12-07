@@ -148,3 +148,22 @@ describe('verifyIbkr', () => {
     await expect(verifyIbkr(cred, depsAt(NOW, m.fetch))).rejects.toBeInstanceOf(TokenError);
   });
 });
+
+describe('ibkrConnector: an outage is not an empty statement', () => {
+  const run = (statementReply: { status?: number; text: string }) => ibkrConnector.poll({ state: state(), credential: cred, deps: depsAt(NOW, mockFetch([[SEND, { text: SEND_OK }], [GET, statementReply]]).fetch) });
+
+  it.each([
+    ['a 503 page', { status: 503, text: '<html><body>Service Unavailable</body></html>' }],
+    ['a 200 HTML page', { text: '<html><body>Maintenance</body></html>' }],
+    ['an empty body', { text: '' }],
+    ['a send-request answer where the statement should be', { text: SEND_OK }],
+  ])('%s is a TransientError and moves nothing', async (_name, reply) => {
+    await expect(run(reply)).rejects.toBeInstanceOf(TransientError);
+  });
+
+  it('a statement with no trades is still an empty success', async () => {
+    const r = await run({ text: statement([]) });
+    expect(r.items).toEqual([]);
+    expect(r.cursor).toEqual({ from: '2026-12-02' });
+  });
+});

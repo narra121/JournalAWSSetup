@@ -11,7 +11,7 @@ vi.mock('../ingestFills', async (orig) => {
 const { openCredential } = await import('../pull/crypto');
 const { runDuePulls } = await import('../pull/poller');
 const { processFills } = await import('../ingestFills');
-const { putPullConnection } = await import('../pull/store');
+const { patchConnection, putPullConnection, replaceCredential } = await import('../pull/store');
 const { TokenError, TransientError } = await import('../pull/types');
 const { connectionRefOf } = await import('../ingest');
 const { DH901, EQUITY_BUY, EQUITY_SELL } = await import('./fixtures/dhan');
@@ -248,5 +248,92 @@ describe('runDuePulls: IBKR and OANDA', () => {
 describe('error classes', () => {
   it('are distinguishable', () => {
     expect(new TokenError('x')).not.toBeInstanceOf(TransientError);
+  });
+});
+
+describe('runDuePulls: concurrency and stale writes', () => {
+  const renewal = { body: { accessToken: 'renewed-token', expiryTime: '2026-11-14T15:30:00.000' } };
+  const credOf = async (ref = DHAN_REF) => openCredential({ userId: 'u1', connectionRef: ref }, conn(ref).cred, kms);
+  /** Runs `during` just before the trades request is answered: the moment a user or another run can act on the connection. */
+  const duringTrades = (inner: typeof fetch, during: () => Promise<unknown>) =>
+    (async (url: any, init: any) => {
+      if (/trades/.test(String(url))) await during();
+      return inner(url, init);
+    }) as typeof fetch;
+
+  it('keeps a renewed token even when the fetch after the renewal fails', async () => {
+    await seedDhan({ tokenExpiresAt: '2026-11-13T12:00:00Z' });
+    const summary = await run(mockFetch([[/RenewToken/, renewal], [/trades/, { status: 503, body: {} }]]).fetch);
+    expect(summary).toMatchObject({ failed: 1 });
+    expect(conn(DHAN_REF).tokenExpiresAt).toBe('2026-11-14T10:00:00.000Z');
+    expect(await credOf()).toEqual({ clientId: '1000000132', accessToken: 'renewed-token' });
+  });
+
+  it('two overlapping runs poll a connection once', async () => {
+    await seedDhan();
+    const m = dhanFetch();
+    const [a, b] = await Promise.all([run(m.fetch), run(m.fetch)]);
+    expect(a.ok + b.ok).toBe(1);
+    expect(a.skipped + b.skipped).toBe(1);
+    expect(m.calls).toHaveLength(2);
+  });
+
+  it('claims the connection for ten minutes while it is polled', async () => {
+    await seedDhan();
+    let during: string | undefined;
+    await run(duringTrades(dhanFetch().fetch, async () => void (during = conn(DHAN_REF).nextPollAt)));
+    expect(during).toBe('2026-11-13T10:10:00.000Z');
+  });
+
+  it('a poll in flight does not write the credential back after the user disconnected', async () => {
+    await seedDhan({ tokenExpiresAt: '2026-11-13T12:00:00Z' });
+    const gone = () => patchConnection('u1', DHAN_REF, { status: 'disconnected' }, ['cred', 'pullShard', 'nextPollAt']);
+    await run(duringTrades(mockFetch([[/RenewToken/, renewal], [/trades/, { body: [] }]]).fetch, gone));
+    expect(conn(DHAN_REF)).toMatchObject({ status: 'disconnected', lastSyncAt: null });
+    expect(conn(DHAN_REF).cred).toBeUndefined();
+  });
+
+  it('a token refusal from before the user pasted a new token does not flag the new token', async () => {
+    await seedDhan();
+    const fresh = () => replaceCredential('u1', DHAN_REF, { clientId: '1000000132', accessToken: 'fresh-token' }, '2026-11-14T04:00:00Z', new Date(NOW), kms);
+    const summary = await run(duringTrades(mockFetch([[/trades/, { status: 401, body: DH901 }]]).fetch, fresh));
+    expect(summary).toMatchObject({ needsToken: 0 });
+    expect(conn(DHAN_REF)).toMatchObject({ needsToken: false, lastError: null, pullShard: 'pull' });
+    expect(await credOf()).toEqual({ clientId: '1000000132', accessToken: 'fresh-token' });
+  });
+
+  it('one connection that fails outside its poll does not stop the others', async () => {
+    await seedDhan();
+    await seedDhan({}, 'u2');
+    trial('u2');
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const real = fake.ddb.send.getMockImplementation()!;
+    fake.ddb.send.mockImplementation(async (cmd: any) => {
+      if (cmd.input?.TableName === TABLES.SUBSCRIPTIONS_TABLE && cmd.input.Key?.userId === 'u1') throw new Error('boom');
+      return real(cmd);
+    });
+    try {
+      expect(await run(dhanFetch().fetch)).toMatchObject({ due: 2, ok: 1, failed: 1 });
+    } finally {
+      fake.ddb.send.mockImplementation(real);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('stops following more when the invocation is nearly out of time and keeps the cursor of what was fetched', async () => {
+    await seedDhan();
+    let rounds = 0;
+    const connector = { poll: async () => (rounds++, { kind: 'fills', items: [], cursor: { r: rounds }, more: true, nextPollAt: NOW }) };
+    let asked = 0;
+    await run(mockFetch([]).fetch, { connectors: { dhan: connector }, msLeft: () => (asked++ < 1 ? 600_000 : 30_000) });
+    expect(rounds).toBe(1);
+    expect(conn(DHAN_REF)).toMatchObject({ cursor: { r: 1 }, nextPollAt: NOW });
+  });
+
+  it('connecting again drops the cursor of the earlier sweep', async () => {
+    await seedDhan({ cursor: { sweepFrom: '2026-10-01' } });
+    expect(conn(DHAN_REF).cursor).toEqual({ sweepFrom: '2026-10-01' });
+    await seedDhan();
+    expect(conn(DHAN_REF).cursor).toBeNull();
   });
 });

@@ -11,6 +11,10 @@ export interface PullDeps {
   fetch: typeof fetch;
   now: () => Date;
   sleep?: (ms: number) => Promise<void>;
+  /** Milliseconds left in this invocation; connectors stop starting slices when it runs low. */
+  msLeft?: () => number;
+  /** A connector calls this as soon as it holds a renewed credential, so the new token is stored before anything else can fail. */
+  onRenewed?: (credential: Credential, tokenExpiresAt: string | null) => Promise<void>;
 }
 
 /** What the user pasted, per platform. Stored sealed; the fields never leave the server. */

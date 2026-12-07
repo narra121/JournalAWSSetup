@@ -131,7 +131,9 @@ async function sendRequest(cred: IbkrCredential, deps: PullDeps, from: string, t
 /** The statement XML, or null while IBKR is still building it. */
 async function getStatement(cred: IbkrCredential, deps: PullDeps, code: string): Promise<string | null> {
   const r = await send(deps, 'IBKR', `${BASE}/GetStatement?${qs(cred.token, code)}`, headers);
-  return checked(r.text, 'pending').ready ? r.text : null;
+  if (!checked(r.text, 'pending').ready) return null;
+  if (!/<FlexQueryResponse[s>]|<FlexStatement[s>]/.test(r.text)) throw new TransientError('IBKR returned no statement. Will retry.');
+  return r.text;
 }
 
 /** SendRequest only: proves the token and query ID without waiting for a statement. */

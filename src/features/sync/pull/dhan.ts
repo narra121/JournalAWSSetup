@@ -1,6 +1,6 @@
 import { contractInstrument } from '../../import/symbols';
 import { istDate } from '../../import/table';
-import { addDays, send } from './http';
+import { addDays, MIN_MS_LEFT, send } from './http';
 import { TokenError, TransientError, type Connector, type DhanCredential, type PollResult, type PullDeps } from './types';
 
 const BASE = 'https://api.dhan.co/v2';
@@ -86,7 +86,7 @@ export function nextDhanPoll(now: Date, tokenExpiresAt: string | null): string {
 }
 
 async function get(deps: PullDeps, path: string, headers: Record<string, string>): Promise<any> {
-  const r = await send(deps, 'Dhan', `${BASE}${path}`, headers);
+  const r = await send(deps, 'Dhan', `${BASE}${path}`, headers, { raw: true });
   const code = r.json?.errorCode;
   if (r.status === 401 || code === 'DH-901') throw new TokenError('Dhan rejected the access token. Paste a new one.');
   if (code === 'DH-907') return [];
@@ -110,15 +110,21 @@ async function renew(cred: DhanCredential, deps: PullDeps): Promise<{ credential
   return { credential: { ...cred, accessToken: body.accessToken }, tokenExpiresAt: expires };
 }
 
+/** Ledger keys carry the trading day, so the same exchange trade id on two days is two fills. */
+const rowKey = (r: Record<string, any>) => `${String(r.exchangeTime ?? '').slice(0, 10)}|${r.exchangeTradeId}`;
+
+/** All pages of one slice. Anything short of a clean end (error, cap, no time) throws, so the cursor never moves past rows that were not read. */
 async function fetchRange(cred: DhanCredential, deps: PullDeps, from: string, to: string): Promise<Record<string, any>[]> {
   const rows = new Map<string, Record<string, any>>();
-  for (let page = 0; page < MAX_PAGES; page++) {
+  for (let page = 0; ; page++) {
+    if (page >= MAX_PAGES) throw new TransientError('Dhan returned more pages than expected. Will retry.');
+    if (page > 0 && (deps.msLeft?.() ?? Infinity) < MIN_MS_LEFT) throw new TransientError('Ran out of time reading Dhan trades. Will retry.');
     const body = await get(deps, `/trades/${from}/${to}/${page}`, authHeaders(cred));
-    const fresh = Array.isArray(body) ? body.filter((r) => !rows.has(String(r.exchangeTradeId))) : [];
-    if (fresh.length === 0) break;
-    for (const r of fresh) rows.set(String(r.exchangeTradeId), r);
+    if (!Array.isArray(body)) throw new TransientError('Dhan returned an unexpected answer. Will retry.');
+    const fresh = body.filter((r) => !rows.has(rowKey(r)));
+    if (fresh.length === 0) return [...rows.values()];
+    for (const r of fresh) rows.set(rowKey(r), r);
   }
-  return [...rows.values()];
 }
 
 export const dhanConnector: Connector<DhanCredential> = {
@@ -136,6 +142,7 @@ export const dhanConnector: Connector<DhanCredential> = {
         const r = await renew(cred, deps);
         cred = renewed = r.credential;
         tokenExpiresAt = r.tokenExpiresAt;
+        await deps.onRenewed?.(r.credential, r.tokenExpiresAt);
       } catch (err) {
         if (err instanceof TokenError) needsToken = true;
         else if (err instanceof TransientError) warning = err.message;
@@ -150,7 +157,7 @@ export const dhanConnector: Connector<DhanCredential> = {
     let from = start < floor ? floor : start;
     const rows: Record<string, any>[] = [];
     let slices = 0;
-    while (from <= today && slices < SLICES_PER_POLL && rows.length < 100) {
+    while (from <= today && slices < SLICES_PER_POLL && rows.length < 100 && (slices === 0 || (deps.msLeft?.() ?? Infinity) >= MIN_MS_LEFT)) {
       const to = addDays(from, SLICE_DAYS - 1) < today ? addDays(from, SLICE_DAYS - 1) : today;
       rows.push(...(await fetchRange(cred, deps, from, to)));
       from = addDays(to, 1);

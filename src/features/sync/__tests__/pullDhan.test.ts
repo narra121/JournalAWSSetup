@@ -148,3 +148,33 @@ describe('dhanConnector.poll', () => {
     expect(r.nextPollAt).toBe('2026-12-01T05:15:00.000Z');
   });
 });
+
+describe('dhanConnector: an incomplete answer is never read as the end of the data', () => {
+  const poll = (m: ReturnType<typeof mockFetch>, extra: Partial<PullState> = {}, deps = depsAt(NOW, m.fetch)) => dhanConnector.poll({ state: state(extra), credential: cred, deps });
+
+  it.each([[{}], ['oops'], [null]])('a 200 that is not a list (%j) is a TransientError, not an empty page', async (body) => {
+    await expect(poll(mockFetch([[TRADES, { body }]]))).rejects.toBeInstanceOf(TransientError);
+  });
+
+  it('fails instead of moving on when a slice is still giving rows at the page cap', async () => {
+    const m = mockFetch([[TRADES, (n) => ({ body: [{ ...EQUITY_BUY, exchangeTradeId: `id${n}` }] })]]);
+    await expect(poll(m)).rejects.toBeInstanceOf(TransientError);
+  });
+
+  it('keeps two rows that share an exchange trade id on different days', async () => {
+    const m = mockFetch([[TRADES, (n) => ({ body: n === 0 ? [EQUITY_BUY, { ...EQUITY_BUY, exchangeTime: '2026-11-14 09:15:03' }] : [] })]]);
+    expect((await poll(m)).items).toHaveLength(2);
+  });
+
+  it('stops starting slices when the invocation is nearly out of time and resumes from the next slice', async () => {
+    const m = mockFetch([[TRADES, { body: [] }]]);
+    const r = await poll(m, { backfillFrom: '2026-01-01T00:00:00Z' }, { ...depsAt(NOW, m.fetch), msLeft: () => (m.calls.length >= 1 ? 10_000 : 600_000) });
+    expect(m.calls).toHaveLength(1);
+    expect(r).toMatchObject({ more: true, cursor: { sweepFrom: '2026-02-01' } });
+  });
+
+  it('fails rather than return half a slice when time runs out between pages', async () => {
+    const m = mockFetch([[TRADES, (n) => ({ body: [{ ...EQUITY_BUY, exchangeTradeId: `id${n}` }] })]]);
+    await expect(poll(m, {}, { ...depsAt(NOW, m.fetch), msLeft: () => (m.calls.length >= 1 ? 10_000 : 600_000) })).rejects.toBeInstanceOf(TransientError);
+  });
+});

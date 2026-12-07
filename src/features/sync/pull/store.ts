@@ -37,7 +37,7 @@ export async function putPullConnection(p: NewPullConnection): Promise<Connectio
       UpdateExpression:
         'SET #connectionRef = :ref, #platform = :platform, #brokerServer = :server, #brokerAccount = :account, #brokerName = :brokerName, #accountCurrency = :currency, #status = :bound, #accountId = :accountId, #accountName = :accountName, ' +
         '#backfillFrom = :backfillFrom, #route = :pull, #cred = :cred, #needsToken = :false, #tokenExpiresAt = :expires, #lastHeartbeatAt = :now, #addonVersion = :version, #pullShard = :shard, #nextPollAt = :now, #lastError = :null, #failCount = :zero, ' +
-        '#firstSeenAt = if_not_exists(#firstSeenAt, :now), #counters = if_not_exists(#counters, :counters), #cursor = if_not_exists(#cursor, :null), #lastSyncAt = if_not_exists(#lastSyncAt, :null)',
+        '#firstSeenAt = if_not_exists(#firstSeenAt, :now), #counters = if_not_exists(#counters, :counters), #cursor = :null, #lastSyncAt = if_not_exists(#lastSyncAt, :null)',
       ExpressionAttributeNames: Object.fromEntries(
         ['connectionRef', 'platform', 'brokerServer', 'brokerAccount', 'brokerName', 'accountCurrency', 'status', 'accountId', 'accountName', 'backfillFrom', 'route', 'cred', 'needsToken', 'tokenExpiresAt', 'lastHeartbeatAt', 'addonVersion', 'pullShard', 'nextPollAt', 'lastError', 'failCount', 'firstSeenAt', 'counters', 'cursor', 'lastSyncAt'].map((n) => [`#${n}`, n]),
       ),
@@ -52,9 +52,15 @@ export async function putPullConnection(p: NewPullConnection): Promise<Connectio
   return r.Attributes as Connection;
 }
 
-/** SET and REMOVE fields of an existing connection; false when it no longer exists. */
-export async function patchConnection(userId: string, ref: string, set: Record<string, unknown>, remove: string[] = []): Promise<boolean> {
+/** What a poll saw when it started: its writes apply only while the connection is still bound and holds that credential (`cred.iv`). */
+export interface PollGuard {
+  iv: string;
+}
+
+/** SET and REMOVE fields of an existing connection; false when it no longer exists or the `guard` no longer holds. */
+export async function patchConnection(userId: string, ref: string, set: Record<string, unknown>, remove: string[] = [], guard?: PollGuard): Promise<boolean> {
   const names = [...Object.keys(set), ...remove];
+  const values: Record<string, unknown> = { ...Object.fromEntries(Object.entries(set).map(([n, v]) => [`:${n}`, v])), ...(guard ? { ':guardBound': 'bound', ':guardIv': guard.iv } : {}) };
   const expr = [Object.keys(set).length ? `SET ${Object.keys(set).map((n) => `#${n} = :${n}`).join(', ')}` : '', remove.length ? `REMOVE ${remove.map((n) => `#${n}`).join(', ')}` : ''].filter(Boolean).join(' ');
   try {
     await ddb.send(
@@ -62,9 +68,29 @@ export async function patchConnection(userId: string, ref: string, set: Record<s
         TableName: table(),
         Key: { userId, key: connKey(ref) },
         UpdateExpression: expr,
-        ConditionExpression: 'attribute_exists(#connectionRef)',
-        ExpressionAttributeNames: { ...Object.fromEntries(names.map((n) => [`#${n}`, n])), '#connectionRef': 'connectionRef' },
-        ...(Object.keys(set).length ? { ExpressionAttributeValues: Object.fromEntries(Object.entries(set).map(([n, v]) => [`:${n}`, v])) } : {}),
+        ConditionExpression: guard ? 'attribute_exists(#connectionRef) AND #guardStatus = :guardBound AND #guardCred.#guardIv = :guardIv' : 'attribute_exists(#connectionRef)',
+        ExpressionAttributeNames: { ...Object.fromEntries(names.map((n) => [`#${n}`, n])), '#connectionRef': 'connectionRef', ...(guard ? { '#guardStatus': 'status', '#guardCred': 'cred', '#guardIv': 'iv' } : {}) },
+        ...(Object.keys(values).length ? { ExpressionAttributeValues: values } : {}),
+      }),
+    );
+    return true;
+  } catch (err: any) {
+    if (err?.name === 'ConditionalCheckFailedException') return false;
+    throw err;
+  }
+}
+
+/** Takes the due connection for one poller run: false when another run already moved `nextPollAt` off `seen`. */
+export async function claim(userId: string, ref: string, seen: string, until: string): Promise<boolean> {
+  try {
+    await ddb.send(
+      new UpdateCommand({
+        TableName: table(),
+        Key: { userId, key: connKey(ref) },
+        UpdateExpression: 'SET #nextPollAt = :until',
+        ConditionExpression: '#nextPollAt = :seen',
+        ExpressionAttributeNames: { '#nextPollAt': 'nextPollAt' },
+        ExpressionAttributeValues: { ':until': until, ':seen': seen },
       }),
     );
     return true;
