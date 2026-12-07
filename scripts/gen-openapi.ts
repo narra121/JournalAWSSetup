@@ -85,9 +85,12 @@ add('GET', '/v1/sync/connections', 'cognito', 'Broker connections seen by the ad
 add('POST', '/v1/sync/connections/{ref}/bind', 'cognito', 'Bind a connection to a TradeQut account {accountId | newAccountName, history, fromDate?}; 409 BROKER_ACCOUNT_CONFLICT (features)', false);
 add('POST', '/v1/sync/connections/{ref}/ignore', 'cognito', 'Ignore a connection (features)', false);
 add('POST', '/v1/sync/connections/{ref}/disconnect', 'cognito', 'Disconnect a connection and clear its backfill; a server-pull connection also deletes its stored token; allowed when the plan is read-only (features)', false);
-add('POST', '/v1/sync/pulls/connect', 'cognito', 'Connect a broker API for server pulls {platform: dhan|ibkr|oanda, token fields, backfill}; 400 TOKEN_REJECTED|ACCOUNT_REQUIRED, 502 BROKER_UNAVAILABLE, 409 BROKER_ACCOUNT_CONFLICT (features)', false);
+add('POST', '/v1/sync/pulls/connect', 'cognito', 'Connect a broker API for server pulls {platform: dhan|ibkr|oanda|rithmic, token fields, backfill}; 400 TOKEN_REJECTED|ACCOUNT_REQUIRED, 502 BROKER_UNAVAILABLE, 409 BROKER_ACCOUNT_CONFLICT|SOURCE_ALREADY_SYNCING (features)', false);
 add('PUT', '/v1/sync/pulls/{ref}/token', 'cognito', 'Replace the stored broker token of a server-pull connection and resume polling (features)', false);
 add('POST', '/v1/sync/pulls/{ref}/test', 'cognito', 'Check the stored broker token of a server-pull connection; a refused token sets needsToken (features)', false);
+add('POST', '/v1/sync/pulls/{ref}/sync', 'cognito', 'Poll a server-pull connection at the next 15-minute tick; 429 when polled under 5 minutes ago, 409 CONNECTION_DISCONNECTED, 400 when it needs a token (features)', false);
+add('GET', '/v1/sync/pulls/rithmic/gateways', 'cognito', 'Rithmic connect points enabled by RITHMIC_GATEWAYS; empty hides Rithmic (features)', false);
+add('GET', '/v1/sync/pulls/rithmic/systems', 'cognito', 'Rithmic system names of a gateway (?gateway=), no login, cached 1 h; 400 unknown gateway, 502 BROKER_UNAVAILABLE (features)', false);
 add('POST', '/v1/sync/connections/{ref}/backfill', 'cognito', 'Ask the add-on to re-send history from {fromDate} on a bound connection (features)', false);
 add('GET', '/v1/sync/held', 'cognito', 'Held trades awaiting a decision: possible_duplicate, overlap, orphan (features)', false);
 add('POST', '/v1/sync/held/{heldId}/keep', 'cognito', 'Keep a held trade as a new trade; an orphan answers 409 NOT_KEEPABLE (features)', false);

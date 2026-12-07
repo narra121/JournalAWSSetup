@@ -39,6 +39,8 @@ export async function processFills(userId: string, conn: Connection & { accountI
   items.forEach((raw, i) => {
     try {
       if (raw.kind !== 'fill') throw new ItemError(`${platform} sends fills (kind "fill")`);
+      // A pull connector marks a fill it cannot price; the item is rejected with this text.
+      if (typeof raw.rejectReason === 'string') throw new ItemError(raw.rejectReason);
       const fill = fillItemToFill(raw);
       bySymbol.set(fill.symbol, [...(bySymbol.get(fill.symbol) ?? []), { i, fill }]);
     } catch (err) {

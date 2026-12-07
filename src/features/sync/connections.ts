@@ -37,6 +37,8 @@ export interface Connection {
   needsToken?: boolean;
   tokenExpiresAt?: string | null;
   lastSyncAt?: string | null;
+  /** Rithmic pull connections: the connect-point id; not secret. */
+  gateway?: string;
   lastPolledAt?: string | null;
   failCount?: number;
   cursor?: Record<string, any> | null;
@@ -65,7 +67,7 @@ export const toConnectionView = (c: Connection) => ({
   brokerName: c.brokerName ?? null, accountCurrency: c.accountCurrency ?? null, status: c.status, accountId: c.accountId ?? null,
   accountName: c.accountName ?? null, firstSeenAt: c.firstSeenAt, lastHeartbeatAt: c.lastHeartbeatAt, addonVersion: c.addonVersion,
   backfillFrom: c.backfillFrom ?? null, counters: c.counters, lastError: c.lastError ?? null,
-  ...(c.route === 'pull' ? { route: 'pull' as const, needsToken: c.needsToken ?? false, tokenExpiresAt: c.tokenExpiresAt ?? null, lastSyncAt: c.lastSyncAt ?? null } : {}),
+  ...(c.route === 'pull' ? { route: 'pull' as const, needsToken: c.needsToken ?? false, tokenExpiresAt: c.tokenExpiresAt ?? null, lastSyncAt: c.lastSyncAt ?? null, ...(c.gateway ? { gateway: c.gateway } : {}) } : {}),
 });
 
 /** Creates the connection as pending on the first sight of its platform, server and account; every call refreshes the heartbeat. */

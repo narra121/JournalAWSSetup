@@ -21,6 +21,8 @@ export interface NewPullConnection {
   backfillFrom: string | null;
   credential: Credential;
   tokenExpiresAt: string | null;
+  /** Rithmic connect-point id, kept in the clear so the app can prefill the form. */
+  gateway?: string;
   now: Date;
   masterKey?: MasterKeySource;
 }
@@ -37,14 +39,14 @@ export async function putPullConnection(p: NewPullConnection): Promise<Connectio
       UpdateExpression:
         'SET #connectionRef = :ref, #platform = :platform, #brokerServer = :server, #brokerAccount = :account, #brokerName = :brokerName, #accountCurrency = :currency, #status = :bound, #accountId = :accountId, #accountName = :accountName, ' +
         '#backfillFrom = :backfillFrom, #route = :pull, #cred = :cred, #needsToken = :false, #tokenExpiresAt = :expires, #lastHeartbeatAt = :now, #addonVersion = :version, #pullShard = :shard, #nextPollAt = :now, #lastError = :null, #failCount = :zero, ' +
-        '#firstSeenAt = if_not_exists(#firstSeenAt, :now), #counters = if_not_exists(#counters, :counters), #cursor = :null, #lastSyncAt = if_not_exists(#lastSyncAt, :null)',
+        '#firstSeenAt = if_not_exists(#firstSeenAt, :now), #counters = if_not_exists(#counters, :counters), #cursor = :null, #lastSyncAt = if_not_exists(#lastSyncAt, :null)' + (p.gateway ? ', #gateway = :gateway' : ''),
       ExpressionAttributeNames: Object.fromEntries(
-        ['connectionRef', 'platform', 'brokerServer', 'brokerAccount', 'brokerName', 'accountCurrency', 'status', 'accountId', 'accountName', 'backfillFrom', 'route', 'cred', 'needsToken', 'tokenExpiresAt', 'lastHeartbeatAt', 'addonVersion', 'pullShard', 'nextPollAt', 'lastError', 'failCount', 'firstSeenAt', 'counters', 'cursor', 'lastSyncAt'].map((n) => [`#${n}`, n]),
+        ['connectionRef', 'platform', 'brokerServer', 'brokerAccount', 'brokerName', 'accountCurrency', 'status', 'accountId', 'accountName', 'backfillFrom', 'route', 'cred', 'needsToken', 'tokenExpiresAt', 'lastHeartbeatAt', 'addonVersion', 'pullShard', 'nextPollAt', 'lastError', 'failCount', 'firstSeenAt', 'counters', 'cursor', 'lastSyncAt', ...(p.gateway ? ['gateway'] : [])].map((n) => [`#${n}`, n]),
       ),
       ExpressionAttributeValues: {
         ':ref': ref, ':platform': p.platform, ':server': p.brokerServer, ':account': p.brokerAccount, ':brokerName': p.brokerName, ':currency': p.accountCurrency, ':bound': 'bound', ':accountId': p.accountId,
         ':accountName': p.accountName, ':backfillFrom': p.backfillFrom, ':pull': 'pull', ':cred': cred, ':false': false, ':expires': p.tokenExpiresAt, ':now': at, ':version': 'pull', ':shard': 'pull',
-        ':null': null, ':zero': 0, ':counters': { received: 0, created: 0, duplicates: 0, held: 0, rejected: 0 },
+        ':null': null, ':zero': 0, ':counters': { received: 0, created: 0, duplicates: 0, held: 0, rejected: 0 }, ...(p.gateway ? { ':gateway': p.gateway } : {}),
       },
       ReturnValues: 'ALL_NEW',
     }),
@@ -110,9 +112,9 @@ export const unschedule = (userId: string, ref: string) => patchConnection(userI
 export const schedule = (userId: string, ref: string, nextPollAt: string) => patchConnection(userId, ref, { pullShard: 'pull', nextPollAt });
 
 /** A new credential after the user pasted a token again: not flagged any more, polled now. */
-export async function replaceCredential(userId: string, ref: string, credential: Credential, tokenExpiresAt: string | null, now: Date, masterKey?: MasterKeySource): Promise<boolean> {
+export async function replaceCredential(userId: string, ref: string, credential: Credential, tokenExpiresAt: string | null, now: Date, masterKey?: MasterKeySource, extra: Record<string, unknown> = {}): Promise<boolean> {
   const cred = await sealCredential({ userId, connectionRef: ref }, credential, masterKey);
-  return patchConnection(userId, ref, { cred, tokenExpiresAt, needsToken: false, lastError: null, failCount: 0, pullShard: 'pull', nextPollAt: now.toISOString() });
+  return patchConnection(userId, ref, { cred, tokenExpiresAt, needsToken: false, lastError: null, failCount: 0, pullShard: 'pull', nextPollAt: now.toISOString(), ...extra });
 }
 
 export interface DueRef {

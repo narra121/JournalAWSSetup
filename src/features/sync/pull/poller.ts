@@ -13,10 +13,11 @@ import { dhanConnector } from './dhan';
 import { MIN_MS_LEFT } from './http';
 import { ibkrConnector } from './ibkr';
 import { oandaConnector } from './oanda';
+import { rithmicConnector } from './rithmic/connector';
 import { claim, listDue, patchConnection, unschedule, type PollGuard } from './store';
 import { TokenError, TransientError, type Connector, type Credential, type PollResult, type PullDeps, type PullPlatform } from './types';
 
-const CONNECTORS: Record<PullPlatform, Connector<any>> = { dhan: dhanConnector, ibkr: ibkrConnector, oanda: oandaConnector };
+const CONNECTORS: Record<PullPlatform, Connector<any>> = { dhan: dhanConnector, ibkr: ibkrConnector, oanda: oandaConnector, rithmic: rithmicConnector };
 
 const MAX_ROUNDS = 4;
 const MAX_DUE = 200;

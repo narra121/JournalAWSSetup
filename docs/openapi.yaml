@@ -3148,6 +3148,46 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+  /v1/sync/pulls/{ref}/sync:
+    post:
+      summary: >-
+        Poll a server-pull connection at the next 15-minute tick; 429 when polled under 5 minutes ago, 409
+        CONNECTION_DISCONNECTED, 400 when it needs a token (features)
+      tags:
+        - sync
+      security:
+        - CognitoToken: []
+      parameters:
+        - name: ref
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
   /v1/sync/pulls/{ref}/test:
     post:
       summary: Check the stored broker token of a server-pull connection; a refused token sets needsToken (features)
@@ -3227,8 +3267,77 @@ paths:
   /v1/sync/pulls/connect:
     post:
       summary: >-
-        Connect a broker API for server pulls {platform: dhan|ibkr|oanda, token fields, backfill}; 400
-        TOKEN_REJECTED|ACCOUNT_REQUIRED, 502 BROKER_UNAVAILABLE, 409 BROKER_ACCOUNT_CONFLICT (features)
+        Connect a broker API for server pulls {platform: dhan|ibkr|oanda|rithmic, token fields, backfill}; 400
+        TOKEN_REJECTED|ACCOUNT_REQUIRED, 502 BROKER_UNAVAILABLE, 409 BROKER_ACCOUNT_CONFLICT|SOURCE_ALREADY_SYNCING
+        (features)
+      tags:
+        - sync
+      security:
+        - CognitoToken: []
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /v1/sync/pulls/rithmic/gateways:
+    get:
+      summary: Rithmic connect points enabled by RITHMIC_GATEWAYS; empty hides Rithmic (features)
+      tags:
+        - sync
+      security:
+        - CognitoToken: []
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '400':
+          description: Validation error (error.fields lists each problem)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          description: 'Any other error (404, 409, 429 with error.retryAfter, 5xx): the same ApiError body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /v1/sync/pulls/rithmic/systems:
+    get:
+      summary: >-
+        Rithmic system names of a gateway (?gateway=), no login, cached 1 h; 400 unknown gateway, 502 BROKER_UNAVAILABLE
+        (features)
       tags:
         - sync
       security:

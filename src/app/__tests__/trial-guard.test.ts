@@ -125,7 +125,7 @@ const GUARDED = [
   'POST /v1/chat/sessions', 'DELETE /v1/chat/sessions/:id', 'POST /v1/chat/sessions/:id/messages',
   'POST /v1/sync/keys', 'DELETE /v1/sync/keys/:keyId', 'POST /v1/sync/connections/:ref/bind', 'POST /v1/sync/connections/:ref/ignore',
   'POST /v1/sync/connections/:ref/backfill', 'POST /v1/sync/held/:heldId/keep', 'POST /v1/sync/held/:heldId/discard',
-  'POST /v1/sync/pulls/connect', 'PUT /v1/sync/pulls/:ref/token', 'POST /v1/sync/pulls/:ref/test',
+  'POST /v1/sync/pulls/connect', 'PUT /v1/sync/pulls/:ref/token', 'POST /v1/sync/pulls/:ref/test', 'POST /v1/sync/pulls/:ref/sync',
 ];
 const EXEMPT = [
   'DELETE /v1/subscriptions', 'PATCH /v1/subscriptions', 'POST /v1/subscriptions', 'PUT /v1/subscriptions', 'PUT /v1/user/notifications',

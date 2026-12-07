@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../../app/types';
 import { ddb } from '../../shared/dynamo';
 import { fail, ok, readJson } from '../http';
-import { bindingRequestProblem, isDate, notFound, resolveBinding } from './binding';
+import { bindingRequestProblem, isDate, notFound, resolveBinding, sourceConflict } from './binding';
 import { getConnection, listConnections, toConnectionView, updateConnection } from './connections';
 import { discardHeld, getHeld, keepHeld, listHeld, toHeldView } from './held';
 import { keysApp } from './keysRoutes';
@@ -33,6 +33,8 @@ export function syncApp({ now = () => new Date(), pull = {} }: { now?: () => Dat
     const conn = await getConnection(userId, c.req.param('ref'));
     if (!conn) return notFound(c, 'connection');
     if (conn.route === 'pull') return fail(c, 409, 'PULL_CONNECTION', 'This connection syncs with a broker token. Connect it again with a token to change its account.');
+    const taken = await sourceConflict(c, userId, conn, true);
+    if (taken) return taken;
     const binding = await resolveBinding(c, userId, conn, body!, now());
     if ('response' in binding) return binding.response;
     const updated = await updateConnection(userId, conn.connectionRef, { status: 'bound', accountId: binding.accountId, accountName: binding.accountName, backfillFrom: binding.backfillFrom });

@@ -1,7 +1,7 @@
 import type { Row } from './csv';
 
 export type AssetClass = 'stock' | 'forex' | 'futures' | 'options' | 'crypto' | 'cfd' | 'commodity';
-export type SourceId = 'zerodha' | 'zerodha_pnl' | 'dhan' | 'upstox' | 'angelone' | 'groww' | 'mt4' | 'mt5' | 'ctrader' | 'quantower' | 'ninjatrader' | 'tradingview' | 'ibkr' | 'oanda' | 'generic_csv';
+export type SourceId = 'zerodha' | 'zerodha_pnl' | 'dhan' | 'upstox' | 'angelone' | 'groww' | 'mt4' | 'mt5' | 'ctrader' | 'quantower' | 'ninjatrader' | 'tradingview' | 'ibkr' | 'oanda' | 'rithmic' | 'generic_csv';
 export type BrokerPlan = 'zerodha' | 'dhan' | 'upstox' | 'angelone' | 'groww';
 
 /** Instrument fields shared by fills and trades (CONTRACT §6 names). */

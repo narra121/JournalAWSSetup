@@ -1,4 +1,4 @@
-export const PULL_PLATFORMS = ['dhan', 'ibkr', 'oanda'] as const;
+export const PULL_PLATFORMS = ['dhan', 'ibkr', 'oanda', 'rithmic'] as const;
 export type PullPlatform = (typeof PULL_PLATFORMS)[number];
 export const isPullPlatform = (p: unknown): p is PullPlatform => PULL_PLATFORMS.includes(p as PullPlatform);
 
@@ -11,6 +11,8 @@ export interface PullDeps {
   fetch: typeof fetch;
   now: () => Date;
   sleep?: (ms: number) => Promise<void>;
+  /** Replaces a Rithmic gateway's `wss://<host>:443` address (tests point it at an in-process server). */
+  rithmicUrl?: (gateway: string) => string;
   /** Milliseconds left in this invocation; connectors stop starting slices when it runs low. */
   msLeft?: () => number;
   /** A connector calls this as soon as it holds a renewed credential, so the new token is stored before anything else can fail. */
@@ -31,7 +33,13 @@ export interface OandaCredential {
   environment: 'practice' | 'live';
   accountId: string;
 }
-export type Credential = DhanCredential | IbkrCredential | OandaCredential;
+export interface RithmicCredential {
+  username: string;
+  password: string;
+  systemName: string;
+  gateway: string;
+}
+export type Credential = DhanCredential | IbkrCredential | OandaCredential | RithmicCredential;
 
 /** The part of a stored pull connection a connector reads. */
 export interface PullState {

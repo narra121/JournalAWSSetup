@@ -6,7 +6,7 @@ import { normalizeCurrency } from '../../shared/currency';
 import { ddb } from '../../shared/dynamo';
 import { loadFullRecords } from '../../shared/tradeRecords';
 import { fail } from '../http';
-import type { Connection } from './connections';
+import { listConnections, type Connection } from './connections';
 
 export const HISTORY = ['all', 'last_30_days', 'from_last_imported', 'from_date'] as const;
 export type History = (typeof HISTORY)[number];
@@ -41,6 +41,16 @@ async function backfillFromFor(userId: string, accountId: string, history: Histo
   if (history === 'last_30_days') return new Date(now.getTime() - 30 * DAY).toISOString();
   if (history === 'from_date') return `${fromDate}T00:00:00Z`;
   return (await newestImportedOpenDate(userId, accountId)) ?? new Date(now.getTime() - 7 * DAY).toISOString();
+}
+
+/**
+ * CONTRACT §12.2: a Rithmic account is synced by one source. 409 when another bound connection (`rithmicPullOnly`: another bound Rithmic pull connection)
+ * already holds the same `brokerServer|brokerAccount` as `broker`; the connection being (re)connected itself does not count.
+ */
+export async function sourceConflict(c: Context<AppEnv>, userId: string, broker: Pick<Connection, 'connectionRef' | 'brokerServer' | 'brokerAccount'>, rithmicPullOnly = false): Promise<Response | null> {
+  const key = syncBrokerAccountOf(broker);
+  const other = (await listConnections(userId)).find((o) => o.status === 'bound' && o.connectionRef !== broker.connectionRef && syncBrokerAccountOf(o) === key && (!rithmicPullOnly || (o.route === 'pull' && o.platform === 'rithmic')));
+  return other ? fail(c, 409, 'SOURCE_ALREADY_SYNCING', `This account is already synced through ${other.platform}. Disconnect that connection first.`, { platform: other.platform }) : null;
 }
 
 export const notFound = (c: Context<AppEnv>, what: string) => fail(c, 404, 'NOT_FOUND', `We couldn't find that ${what}.`);

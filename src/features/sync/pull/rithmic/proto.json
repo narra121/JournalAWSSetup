@@ -1,0 +1,1236 @@
+{
+ "nested": {
+  "rti": {
+   "nested": {
+    "Base": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      }
+     }
+    },
+    "ForcedLogout": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      }
+     }
+    },
+    "ExchangeOrderNotification": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_tag": {
+       "type": "string",
+       "id": 154119
+      },
+      "notify_type": {
+       "type": "NotifyType",
+       "id": 153625
+      },
+      "is_snapshot": {
+       "type": "bool",
+       "id": 110121
+      },
+      "is_rithmic_internal_msg": {
+       "type": "bool",
+       "id": 149373
+      },
+      "application": {
+       "type": "string",
+       "id": 130002
+      },
+      "version": {
+       "type": "string",
+       "id": 131804
+      },
+      "originator_application": {
+       "type": "string",
+       "id": 154495
+      },
+      "originator_version": {
+       "type": "string",
+       "id": 154496
+      },
+      "report_type": {
+       "type": "string",
+       "id": 120001
+      },
+      "status": {
+       "type": "string",
+       "id": 110303
+      },
+      "basket_id": {
+       "type": "string",
+       "id": 110300
+      },
+      "original_basket_id": {
+       "type": "string",
+       "id": 154497
+      },
+      "linked_basket_ids": {
+       "type": "string",
+       "id": 110358
+      },
+      "fcm_id": {
+       "type": "string",
+       "id": 154013
+      },
+      "ib_id": {
+       "type": "string",
+       "id": 154014
+      },
+      "user_id": {
+       "type": "string",
+       "id": 131003
+      },
+      "account_id": {
+       "type": "string",
+       "id": 154008
+      },
+      "symbol": {
+       "type": "string",
+       "id": 110100
+      },
+      "exchange": {
+       "type": "string",
+       "id": 110101
+      },
+      "trade_exchange": {
+       "type": "string",
+       "id": 112021
+      },
+      "trade_route": {
+       "type": "string",
+       "id": 112016
+      },
+      "exchange_order_id": {
+       "type": "string",
+       "id": 149238
+      },
+      "tp_exchange_order_id": {
+       "type": "string",
+       "id": 153647
+      },
+      "instrument_type": {
+       "type": "string",
+       "id": 110116
+      },
+      "commission_fill_rate": {
+       "type": "string",
+       "id": 156969
+      },
+      "quantity": {
+       "type": "int32",
+       "id": 112004
+      },
+      "quantity_64": {
+       "type": "uint64",
+       "id": 159017
+      },
+      "price": {
+       "type": "double",
+       "id": 110306
+      },
+      "trigger_price": {
+       "type": "double",
+       "id": 149247
+      },
+      "transaction_type": {
+       "type": "TransactionType",
+       "id": 112003
+      },
+      "duration": {
+       "type": "Duration",
+       "id": 112005
+      },
+      "price_type": {
+       "type": "PriceType",
+       "id": 112008
+      },
+      "orig_price_type": {
+       "type": "PriceType",
+       "id": 154770
+      },
+      "manual_or_auto": {
+       "type": "OrderPlacement",
+       "id": 154710
+      },
+      "bracket_type": {
+       "type": "BracketType",
+       "id": 157087
+      },
+      "confirmed_size": {
+       "type": "int32",
+       "id": 110329
+      },
+      "confirmed_size_64": {
+       "type": "uint64",
+       "id": 159021
+      },
+      "confirmed_time": {
+       "type": "string",
+       "id": 110326
+      },
+      "confirmed_date": {
+       "type": "string",
+       "id": 110327
+      },
+      "confirmed_id": {
+       "type": "string",
+       "id": 110330
+      },
+      "modified_size": {
+       "type": "int32",
+       "id": 149267
+      },
+      "modified_size_64": {
+       "type": "uint64",
+       "id": 159022
+      },
+      "modified_time": {
+       "type": "string",
+       "id": 149268
+      },
+      "modified_date": {
+       "type": "string",
+       "id": 149269
+      },
+      "modify_id": {
+       "type": "string",
+       "id": 149244
+      },
+      "cancelled_size": {
+       "type": "int32",
+       "id": 110318
+      },
+      "cancelled_size_64": {
+       "type": "uint64",
+       "id": 159023
+      },
+      "cancelled_time": {
+       "type": "string",
+       "id": 110319
+      },
+      "cancelled_date": {
+       "type": "string",
+       "id": 110320
+      },
+      "cancelled_id": {
+       "type": "string",
+       "id": 110321
+      },
+      "fill_price": {
+       "type": "double",
+       "id": 110307
+      },
+      "fill_size": {
+       "type": "int32",
+       "id": 110308
+      },
+      "fill_size_64": {
+       "type": "uint64",
+       "id": 159024
+      },
+      "fill_time": {
+       "type": "string",
+       "id": 110309
+      },
+      "fill_date": {
+       "type": "string",
+       "id": 110310
+      },
+      "fill_id": {
+       "type": "string",
+       "id": 110311
+      },
+      "avg_fill_price": {
+       "type": "double",
+       "id": 110322
+      },
+      "bid_price": {
+       "rule": "repeated",
+       "type": "double",
+       "id": 100022
+      },
+      "bid_size": {
+       "rule": "repeated",
+       "type": "uint64",
+       "id": 100030
+      },
+      "ask_price": {
+       "rule": "repeated",
+       "type": "double",
+       "id": 100025
+      },
+      "ask_size": {
+       "rule": "repeated",
+       "type": "uint64",
+       "id": 100031
+      },
+      "total_fill_size": {
+       "type": "int32",
+       "id": 154111
+      },
+      "total_fill_size_64": {
+       "type": "uint64",
+       "id": 159019
+      },
+      "total_unfilled_size": {
+       "type": "int32",
+       "id": 154112
+      },
+      "total_unfilled_size_64": {
+       "type": "uint64",
+       "id": 159020
+      },
+      "trigger_id": {
+       "type": "string",
+       "id": 149266
+      },
+      "trail_by_ticks": {
+       "type": "int32",
+       "id": 157064
+      },
+      "trail_by_price_id": {
+       "type": "int32",
+       "id": 157065
+      },
+      "sequence_number": {
+       "type": "string",
+       "id": 112002
+      },
+      "orig_sequence_number": {
+       "type": "string",
+       "id": 149263
+      },
+      "cor_sequence_number": {
+       "type": "string",
+       "id": 149264
+      },
+      "currency": {
+       "type": "string",
+       "id": 154382
+      },
+      "country_code": {
+       "type": "string",
+       "id": 154172
+      },
+      "text": {
+       "type": "string",
+       "id": 120008
+      },
+      "report_text": {
+       "type": "string",
+       "id": 120028
+      },
+      "remarks": {
+       "type": "string",
+       "id": 154806
+      },
+      "window_name": {
+       "type": "string",
+       "id": 154629
+      },
+      "originator_window_name": {
+       "type": "string",
+       "id": 154671
+      },
+      "cancel_at_ssboe": {
+       "type": "int32",
+       "id": 157085
+      },
+      "cancel_at_usecs": {
+       "type": "int32",
+       "id": 157086
+      },
+      "cancel_after_secs": {
+       "type": "int32",
+       "id": 154488
+      },
+      "ssboe": {
+       "type": "int32",
+       "id": 150100
+      },
+      "usecs": {
+       "type": "int32",
+       "id": 150101
+      },
+      "source_ssboe": {
+       "type": "int32",
+       "id": 150400
+      },
+      "source_usecs": {
+       "type": "int32",
+       "id": 150401
+      },
+      "source_nsecs": {
+       "type": "int32",
+       "id": 150404
+      },
+      "exch_receipt_ssboe": {
+       "type": "int32",
+       "id": 150405
+      },
+      "exch_receipt_nsecs": {
+       "type": "int32",
+       "id": 150406
+      },
+      "simulator_rcvd_ssboe": {
+       "type": "int32",
+       "id": 154829
+      },
+      "simulator_rcvd_usecs": {
+       "type": "int32",
+       "id": 154830
+      },
+      "proto_srvr_rcvd_ssboe": {
+       "type": "int32",
+       "id": 153672
+      },
+      "proto_srvr_rcvd_usecs": {
+       "type": "int32",
+       "id": 153673
+      }
+     },
+     "nested": {
+      "NotifyType": {
+       "values": {
+        "STATUS": 1,
+        "MODIFY": 2,
+        "CANCEL": 3,
+        "TRIGGER": 4,
+        "FILL": 5,
+        "REJECT": 6,
+        "NOT_MODIFIED": 7,
+        "NOT_CANCELLED": 8,
+        "GENERIC": 9
+       }
+      },
+      "TransactionType": {
+       "values": {
+        "BUY": 1,
+        "SELL": 2,
+        "SS": 3
+       }
+      },
+      "Duration": {
+       "values": {
+        "DAY": 1,
+        "GTC": 2,
+        "IOC": 3,
+        "FOK": 4
+       }
+      },
+      "PriceType": {
+       "values": {
+        "LIMIT": 1,
+        "MARKET": 2,
+        "STOP_LIMIT": 3,
+        "STOP_MARKET": 4
+       }
+      },
+      "BracketType": {
+       "values": {
+        "STOP_ONLY": 1,
+        "TARGET_ONLY": 2,
+        "TARGET_AND_STOP": 3,
+        "STOP_ONLY_STATIC": 4,
+        "TARGET_ONLY_STATIC": 5,
+        "TARGET_AND_STOP_STATIC": 6
+       }
+      },
+      "OrderPlacement": {
+       "values": {
+        "MANUAL": 1,
+        "AUTO": 2
+       }
+      }
+     }
+    },
+    "RequestLogin": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "template_version": {
+       "type": "string",
+       "id": 153634
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "user": {
+       "type": "string",
+       "id": 131003
+      },
+      "password": {
+       "type": "string",
+       "id": 130004
+      },
+      "app_name": {
+       "type": "string",
+       "id": 130002
+      },
+      "app_version": {
+       "type": "string",
+       "id": 131803
+      },
+      "system_name": {
+       "type": "string",
+       "id": 153628
+      },
+      "infra_type": {
+       "type": "SysInfraType",
+       "id": 153621
+      },
+      "mac_addr": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 144108
+      },
+      "os_version": {
+       "type": "string",
+       "id": 144021
+      },
+      "os_platform": {
+       "type": "string",
+       "id": 144020
+      },
+      "aggregated_quotes": {
+       "type": "bool",
+       "id": 153644
+      }
+     },
+     "nested": {
+      "SysInfraType": {
+       "values": {
+        "TICKER_PLANT": 1,
+        "ORDER_PLANT": 2,
+        "HISTORY_PLANT": 3,
+        "PNL_PLANT": 4,
+        "REPOSITORY_PLANT": 5
+       }
+      }
+     }
+    },
+    "ResponseLogin": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "template_version": {
+       "type": "string",
+       "id": 153634
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "rp_code": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132766
+      },
+      "fcm_id": {
+       "type": "string",
+       "id": 154013
+      },
+      "ib_id": {
+       "type": "string",
+       "id": 154014
+      },
+      "country_code": {
+       "type": "string",
+       "id": 154712
+      },
+      "state_code": {
+       "type": "string",
+       "id": 154713
+      },
+      "unique_user_id": {
+       "type": "string",
+       "id": 153428
+      },
+      "heartbeat_interval": {
+       "type": "double",
+       "id": 153633
+      }
+     }
+    },
+    "RequestLogout": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      }
+     }
+    },
+    "ResponseLogout": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "rp_code": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132766
+      }
+     }
+    },
+    "RequestHeartbeat": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "ssboe": {
+       "type": "int32",
+       "id": 150100
+      },
+      "usecs": {
+       "type": "int32",
+       "id": 150101
+      }
+     }
+    },
+    "ResponseHeartbeat": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "rp_code": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132766
+      },
+      "ssboe": {
+       "type": "int32",
+       "id": 150100
+      },
+      "usecs": {
+       "type": "int32",
+       "id": 150101
+      }
+     }
+    },
+    "RequestRithmicSystemInfo": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      }
+     }
+    },
+    "ResponseRithmicSystemInfo": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "rp_code": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132766
+      },
+      "system_name": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 153628
+      },
+      "has_aggregated_quotes": {
+       "rule": "repeated",
+       "type": "bool",
+       "id": 153649
+      }
+     }
+    },
+    "RequestAccountList": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "fcm_id": {
+       "type": "string",
+       "id": 154013
+      },
+      "ib_id": {
+       "type": "string",
+       "id": 154014
+      },
+      "user_type": {
+       "type": "UserType",
+       "id": 154036
+      }
+     },
+     "nested": {
+      "UserType": {
+       "values": {
+        "USER_TYPE_FCM": 1,
+        "USER_TYPE_IB": 2,
+        "USER_TYPE_TRADER": 3
+       }
+      }
+     }
+    },
+    "ResponseAccountList": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "rq_handler_rp_code": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132764
+      },
+      "rp_code": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132766
+      },
+      "fcm_id": {
+       "type": "string",
+       "id": 154013
+      },
+      "ib_id": {
+       "type": "string",
+       "id": 154014
+      },
+      "account_id": {
+       "type": "string",
+       "id": 154008
+      },
+      "account_name": {
+       "type": "string",
+       "id": 154002
+      },
+      "account_currency": {
+       "type": "string",
+       "id": 154383
+      },
+      "loss_limit": {
+       "type": "string",
+       "id": 154019
+      },
+      "account_creation_ssboe": {
+       "type": "int32",
+       "id": 153171
+      },
+      "account_creation_usecs": {
+       "type": "int32",
+       "id": 153172
+      },
+      "account_auto_liquidate": {
+       "type": "string",
+       "id": 131035
+      },
+      "auto_liq_threshold_current_value": {
+       "type": "string",
+       "id": 131040
+      }
+     }
+    },
+    "RequestProductRmsInfo": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "fcm_id": {
+       "type": "string",
+       "id": 154013
+      },
+      "ib_id": {
+       "type": "string",
+       "id": 154014
+      },
+      "account_id": {
+       "type": "string",
+       "id": 154008
+      }
+     }
+    },
+    "ResponseProductRmsInfo": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "rq_handler_rp_code": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132764
+      },
+      "rp_code": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132766
+      },
+      "presence_bits": {
+       "type": "uint32",
+       "id": 153622
+      },
+      "fcm_id": {
+       "type": "string",
+       "id": 154013
+      },
+      "ib_id": {
+       "type": "string",
+       "id": 154014
+      },
+      "account_id": {
+       "type": "string",
+       "id": 154008
+      },
+      "product_code": {
+       "type": "string",
+       "id": 100749
+      },
+      "loss_limit": {
+       "type": "double",
+       "id": 154019
+      },
+      "commission_fill_rate": {
+       "type": "double",
+       "id": 156969
+      },
+      "buy_margin_rate": {
+       "type": "double",
+       "id": 157003
+      },
+      "sell_margin_rate": {
+       "type": "double",
+       "id": 157004
+      },
+      "buy_limit": {
+       "type": "int32",
+       "id": 154009
+      },
+      "max_order_quantity": {
+       "type": "int32",
+       "id": 110105
+      },
+      "sell_limit": {
+       "type": "int32",
+       "id": 154035
+      }
+     },
+     "nested": {
+      "PresenceBits": {
+       "values": {
+        "BUY_LIMIT": 1,
+        "SELL_LIMIT": 2,
+        "LOSS_LIMIT": 4,
+        "MAX_ORDER_QUANTITY": 8,
+        "BUY_MARGIN_RATE": 16,
+        "SELL_MARGIN_RATE": 32,
+        "COMMISSION_FILL_RATE": 64
+       }
+      }
+     }
+    },
+    "RequestShowFillHistory": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "fcm_id": {
+       "type": "string",
+       "id": 154013
+      },
+      "ib_id": {
+       "type": "string",
+       "id": 154014
+      },
+      "account_id": {
+       "type": "string",
+       "id": 154008
+      },
+      "index_format": {
+       "type": "string",
+       "id": 120001
+      },
+      "start_index": {
+       "type": "int32",
+       "id": 153002
+      },
+      "finish_index": {
+       "type": "int32",
+       "id": 153003
+      },
+      "max_record_count": {
+       "type": "int32",
+       "id": 154020
+      },
+      "flow_control": {
+       "type": "string",
+       "id": 157808
+      }
+     }
+    },
+    "ResponseShowFillHistory": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "request_key": {
+       "type": "string",
+       "id": 132758
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "rq_handler_rp_code": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132764
+      },
+      "rp_code": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132766
+      },
+      "basket_id": {
+       "type": "string",
+       "id": 110300
+      },
+      "sequence_number": {
+       "type": "string",
+       "id": 112002
+      },
+      "orig_sequence_number": {
+       "type": "string",
+       "id": 149263
+      },
+      "cor_sequence_number": {
+       "type": "string",
+       "id": 149264
+      },
+      "fcm_id": {
+       "type": "string",
+       "id": 154013
+      },
+      "ib_id": {
+       "type": "string",
+       "id": 154014
+      },
+      "account_id": {
+       "type": "string",
+       "id": 154008
+      },
+      "symbol": {
+       "type": "string",
+       "id": 110100
+      },
+      "exchange": {
+       "type": "string",
+       "id": 110101
+      },
+      "trade_exchange": {
+       "type": "string",
+       "id": 112021
+      },
+      "trade_route": {
+       "type": "string",
+       "id": 112016
+      },
+      "exchange_order_id": {
+       "type": "string",
+       "id": 149238
+      },
+      "instrument_type": {
+       "type": "string",
+       "id": 110116
+      },
+      "transaction_type": {
+       "type": "string",
+       "id": 112003
+      },
+      "duration": {
+       "type": "string",
+       "id": 112005
+      },
+      "price_type": {
+       "type": "string",
+       "id": 112008
+      },
+      "orig_price_type": {
+       "type": "string",
+       "id": 154770
+      },
+      "manual_or_auto": {
+       "type": "string",
+       "id": 154710
+      },
+      "report_type": {
+       "type": "string",
+       "id": 120001
+      },
+      "fill_time": {
+       "type": "string",
+       "id": 110309
+      },
+      "fill_date": {
+       "type": "string",
+       "id": 110310
+      },
+      "fill_id": {
+       "type": "string",
+       "id": 110311
+      },
+      "price": {
+       "type": "double",
+       "id": 110306
+      },
+      "trigger_price": {
+       "type": "double",
+       "id": 149247
+      },
+      "fill_price": {
+       "type": "double",
+       "id": 110307
+      },
+      "avg_fill_price": {
+       "type": "double",
+       "id": 110322
+      },
+      "fill_size": {
+       "type": "uint64",
+       "id": 110308
+      },
+      "total_fill_size": {
+       "type": "uint64",
+       "id": 154111
+      },
+      "total_unfilled_size": {
+       "type": "uint64",
+       "id": 154112
+      },
+      "ssboe": {
+       "type": "int32",
+       "id": 150100
+      },
+      "usecs": {
+       "type": "int32",
+       "id": 150101
+      },
+      "source_ssboe": {
+       "type": "int32",
+       "id": 150400
+      },
+      "source_usecs": {
+       "type": "int32",
+       "id": 150401
+      },
+      "source_nsecs": {
+       "type": "int32",
+       "id": 150404
+      }
+     }
+    },
+    "RequestShowOrderHistoryDates": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      }
+     }
+    },
+    "ResponseShowOrderHistoryDates": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "rq_handler_rp_code": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132764
+      },
+      "rp_code": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132766
+      },
+      "date": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 110615
+      }
+     }
+    },
+    "RequestShowOrderHistorySummary": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "fcm_id": {
+       "type": "string",
+       "id": 154013
+      },
+      "ib_id": {
+       "type": "string",
+       "id": 154014
+      },
+      "account_id": {
+       "type": "string",
+       "id": 154008
+      },
+      "date": {
+       "type": "string",
+       "id": 110615
+      }
+     }
+    },
+    "ResponseShowOrderHistorySummary": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "rp_code": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132766
+      }
+     }
+    }
+   }
+  }
+ }
+}
