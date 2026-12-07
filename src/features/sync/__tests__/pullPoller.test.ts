@@ -17,10 +17,10 @@ const { connectionRefOf } = await import('../ingest');
 const { DH901, EQUITY_BUY, EQUITY_SELL } = await import('./fixtures/dhan');
 const { OPEN_LONG, CLOSE_LONG, ACCOUNT } = await import('./fixtures/oanda');
 const { SEND_OK, statement, STK_BUY, STK_SELL } = await import('./fixtures/ibkr');
-const { depsAt, mockFetch, fakeKms } = await import('./pullHelpers');
+const { depsAt, mockFetch, fakeMasterKey } = await import('./pullHelpers');
 
 const NOW = '2026-11-13T10:00:00.000Z'; // Friday 15:30 IST, after the sell below
-const kms = fakeKms();
+const masterKey = fakeMasterKey();
 const trades = () => fake.all(TABLES.TRADES_TABLE);
 const conn = (ref: string, userId = 'u1') => fake.ledger(userId, `CONN#${ref}`)!;
 const DHAN_REF = connectionRefOf('dhan', 'dhan', '1000000132');
@@ -29,13 +29,13 @@ const trial = (userId: string) => fake.put(TABLES.SUBSCRIPTIONS_TABLE, { userId,
 async function seedDhan(extra: Record<string, unknown> = {}, userId = 'u1') {
   const c = await putPullConnection({
     userId, platform: 'dhan', brokerServer: 'dhan', brokerAccount: '1000000132', brokerName: 'Dhan', accountCurrency: 'INR', accountId: 'acc1', accountName: 'Dhan', backfillFrom: null,
-    credential: { clientId: '1000000132', accessToken: 'dhan-secret-token' }, tokenExpiresAt: '2026-11-14T04:00:00Z', now: new Date('2026-11-13T04:00:00Z'), kms,
+    credential: { clientId: '1000000132', accessToken: 'dhan-secret-token' }, tokenExpiresAt: '2026-11-14T04:00:00Z', now: new Date('2026-11-13T04:00:00Z'), masterKey,
   });
   if (Object.keys(extra).length) fake.put(TABLES.INGEST_TABLE, { ...fake.ledger(userId, `CONN#${c.connectionRef}`)!, ...extra });
   return c;
 }
 
-const run = (fetchFn: typeof fetch, extra: Record<string, unknown> = {}, now = NOW) => runDuePulls({ deps: depsAt(now, fetchFn), kms, ...extra });
+const run = (fetchFn: typeof fetch, extra: Record<string, unknown> = {}, now = NOW) => runDuePulls({ deps: depsAt(now, fetchFn), masterKey, ...extra });
 const dhanFetch = (rows: unknown[] = [EQUITY_BUY, EQUITY_SELL]) => mockFetch([[/api\.dhan\.co\/v2\/trades\//, (n) => ({ body: n === 0 ? rows : [] })]]);
 
 beforeEach(() => {
@@ -149,7 +149,7 @@ describe('runDuePulls: a Dhan connection', () => {
     const c = conn(DHAN_REF);
     expect(c.tokenExpiresAt).toBe('2026-11-14T10:00:00.000Z');
     expect(JSON.stringify(c.cred)).not.toContain('renewed-token');
-    expect(await openCredential({ userId: 'u1', connectionRef: DHAN_REF }, c.cred, kms)).toEqual({ clientId: '1000000132', accessToken: 'renewed-token' });
+    expect(await openCredential({ userId: 'u1', connectionRef: DHAN_REF }, c.cred, masterKey)).toEqual({ clientId: '1000000132', accessToken: 'renewed-token' });
   });
 
   it('a dying token that renewal refused still delivers its fills, then asks for a new one', async () => {
@@ -218,7 +218,7 @@ describe('runDuePulls: IBKR and OANDA', () => {
   it('IBKR: reads the statement and saves the fills with their commission', async () => {
     const c = await putPullConnection({
       userId: 'u1', platform: 'ibkr', brokerServer: 'ibkr', brokerAccount: 'U1234567', brokerName: 'Interactive Brokers', accountCurrency: 'USD', accountId: 'acc2', accountName: 'IBKR', backfillFrom: null,
-      credential: { token: 'flex-secret', queryId: '1' }, tokenExpiresAt: null, now: new Date('2026-12-02T00:00:00Z'), kms,
+      credential: { token: 'flex-secret', queryId: '1' }, tokenExpiresAt: null, now: new Date('2026-12-02T00:00:00Z'), masterKey,
     });
     const m = mockFetch([[/SendRequest/, { text: SEND_OK }], [/GetStatement/, { text: statement([STK_BUY, STK_SELL]) }]]);
     const summary = await run(m.fetch, {}, '2026-12-02T09:30:00Z');
@@ -231,7 +231,7 @@ describe('runDuePulls: IBKR and OANDA', () => {
   it('OANDA: saves a closed position with OANDA\'s profit and a second poll adds nothing', async () => {
     const c = await putPullConnection({
       userId: 'u1', platform: 'oanda', brokerServer: 'oanda-practice', brokerAccount: ACCOUNT, brokerName: 'OANDA', accountCurrency: 'USD', accountId: 'acc3', accountName: 'OANDA', backfillFrom: '1970-01-01T00:00:00Z',
-      credential: { token: 'oanda-secret', environment: 'practice', accountId: ACCOUNT }, tokenExpiresAt: null, now: new Date('2026-12-02T00:00:00Z'), kms,
+      credential: { token: 'oanda-secret', environment: 'practice', accountId: ACCOUNT }, tokenExpiresAt: null, now: new Date('2026-12-02T00:00:00Z'), masterKey,
     });
     const batch = [[OPEN_LONG, CLOSE_LONG], []];
     const mk = () => mockFetch([[/sinceid/, (n) => ({ body: { transactions: batch[n] ?? [], lastTransactionID: '6440' } })]]);
@@ -253,7 +253,7 @@ describe('error classes', () => {
 
 describe('runDuePulls: concurrency and stale writes', () => {
   const renewal = { body: { accessToken: 'renewed-token', expiryTime: '2026-11-14T15:30:00.000' } };
-  const credOf = async (ref = DHAN_REF) => openCredential({ userId: 'u1', connectionRef: ref }, conn(ref).cred, kms);
+  const credOf = async (ref = DHAN_REF) => openCredential({ userId: 'u1', connectionRef: ref }, conn(ref).cred, masterKey);
   /** Runs `during` just before the trades request is answered: the moment a user or another run can act on the connection. */
   const duringTrades = (inner: typeof fetch, during: () => Promise<unknown>) =>
     (async (url: any, init: any) => {
@@ -295,7 +295,7 @@ describe('runDuePulls: concurrency and stale writes', () => {
 
   it('a token refusal from before the user pasted a new token does not flag the new token', async () => {
     await seedDhan();
-    const fresh = () => replaceCredential('u1', DHAN_REF, { clientId: '1000000132', accessToken: 'fresh-token' }, '2026-11-14T04:00:00Z', new Date(NOW), kms);
+    const fresh = () => replaceCredential('u1', DHAN_REF, { clientId: '1000000132', accessToken: 'fresh-token' }, '2026-11-14T04:00:00Z', new Date(NOW), masterKey);
     const summary = await run(duringTrades(mockFetch([[/trades/, { status: 401, body: DH901 }]]).fetch, fresh));
     expect(summary).toMatchObject({ needsToken: 0 });
     expect(conn(DHAN_REF)).toMatchObject({ needsToken: false, lastError: null, pullShard: 'pull' });
@@ -375,7 +375,7 @@ describe('runDuePulls: a user action on the schedule supersedes the poll in flig
     const backfill = () => patchConnection('u1', DHAN_REF, { backfillFrom: '2026-10-01T00:00:00Z', nextPollAt: NOW });
     await run(duringRequest(/RenewToken/, mockFetch([[/RenewToken/, renewal], [/trades/, { body: [] }]]).fetch, backfill));
     const c = conn(DHAN_REF);
-    expect(await openCredential({ userId: 'u1', connectionRef: DHAN_REF }, c.cred, kms)).toEqual({ clientId: '1000000132', accessToken: 'renewed-token' });
+    expect(await openCredential({ userId: 'u1', connectionRef: DHAN_REF }, c.cred, masterKey)).toEqual({ clientId: '1000000132', accessToken: 'renewed-token' });
     expect(c).toMatchObject({ backfillFrom: '2026-10-01T00:00:00Z', nextPollAt: NOW });
   });
 });

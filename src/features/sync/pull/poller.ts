@@ -8,7 +8,7 @@ import { processClosed } from '../ingestClosed';
 import { processFills } from '../ingestFills';
 import { getItem } from '../ledger';
 import { mapConcurrently, type ItemResult } from '../results';
-import { openCredential, sealCredential, type KmsLike } from './crypto';
+import { openCredential, sealCredential, type MasterKeySource } from './crypto';
 import { dhanConnector } from './dhan';
 import { MIN_MS_LEFT } from './http';
 import { ibkrConnector } from './ibkr';
@@ -32,7 +32,7 @@ const TOKEN_MESSAGE = 'The broker rejected the saved token. Paste a new one.';
 
 export interface PollerOptions {
   deps: PullDeps;
-  kms?: KmsLike;
+  masterKey?: MasterKeySource;
   /** Milliseconds left in this invocation (Lambda `getRemainingTimeInMillis`). */
   msLeft?: () => number;
   connectors?: Partial<Record<PullPlatform, Connector<any>>>;
@@ -84,7 +84,7 @@ async function pollOne(userId: string, key: string, opts: PollerOptions, log: Re
   };
   // A renewed token is stored whatever else changed: only a disconnect or a new token (status, iv) drops it.
   const onRenewed = async (renewed: Credential, expiresAt: string | null) => {
-    const cred = await sealCredential({ userId, connectionRef: ref }, renewed, opts.kms);
+    const cred = await sealCredential({ userId, connectionRef: ref }, renewed, opts.masterKey);
     await write({ cred, tokenExpiresAt: expiresAt }, [], { iv });
     iv = cred.iv;
   };
@@ -98,7 +98,7 @@ async function pollOne(userId: string, key: string, opts: PollerOptions, log: Re
       await write({ lastError: PAUSED_MESSAGE, lastPolledAt: now.toISOString(), nextPollAt: new Date(now.getTime() + PAUSED_RECHECK_MS).toISOString() });
       return 'skipped';
     }
-    let credential = await openCredential<Credential>({ userId, connectionRef: ref }, conn.cred!, opts.kms);
+    let credential = await openCredential<Credential>({ userId, connectionRef: ref }, conn.cred!, opts.masterKey);
     let cursor = conn.cursor ?? null;
     let tokenExpiresAt = conn.tokenExpiresAt ?? null;
     let backfillFrom = conn.backfillFrom ?? null;

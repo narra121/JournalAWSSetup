@@ -10,11 +10,11 @@ const { openCredential } = await import('../pull/crypto');
 const { DH901 } = await import('./fixtures/dhan');
 const { INVALID_REQUEST, SEND_OK, TOKEN_INVALID } = await import('./fixtures/ibkr');
 const { ACCOUNT, ACCOUNTS, SUMMARY, TWO_ACCOUNTS } = await import('./fixtures/oanda');
-const { mockFetch, fakeKms } = await import('./pullHelpers');
+const { mockFetch, fakeMasterKey } = await import('./pullHelpers');
 
-const kms = fakeKms();
+const masterKey = fakeMasterKey();
 let net = mockFetch([]);
-const h = await loadHarness(fake, { now: () => new Date('2026-12-02T10:00:00Z'), pull: { fetch: ((...a: Parameters<typeof fetch>) => net.fetch(...a)) as typeof fetch, kms } });
+const h = await loadHarness(fake, { now: () => new Date('2026-12-02T10:00:00Z'), pull: { fetch: ((...a: Parameters<typeof fetch>) => net.fetch(...a)) as typeof fetch, masterKey } });
 const user = h.user;
 
 const DHAN = { platform: 'dhan', credentials: { clientId: '1000000132', accessToken: 'dhan-secret-token-0123456789' }, newAccountName: 'Dhan main', history: 'all' };
@@ -43,7 +43,7 @@ describe('POST /sync/pulls/connect', () => {
     expect(net.calls[0].headers['access-token']).toBe('dhan-secret-token-0123456789');
     expect(conn(DHAN_REF)).toMatchObject({ pullShard: 'pull', nextPollAt: '2026-12-02T10:00:00.000Z', route: 'pull' });
     expect(fake.all(TABLES.ACCOUNTS_TABLE)[0]).toMatchObject({ name: 'Dhan main', syncBrokerAccount: 'dhan|1000000132', currency: 'INR' });
-    expect(await openCredential({ userId: 'u1', connectionRef: DHAN_REF }, conn(DHAN_REF).cred, kms)).toEqual({ clientId: '1000000132', accessToken: 'dhan-secret-token-0123456789' });
+    expect(await openCredential({ userId: 'u1', connectionRef: DHAN_REF }, conn(DHAN_REF).cred, masterKey)).toEqual({ clientId: '1000000132', accessToken: 'dhan-secret-token-0123456789' });
   });
 
   it('never returns or stores the secret in the clear', async () => {
@@ -162,7 +162,7 @@ describe('PUT /sync/pulls/:ref/token', () => {
     expect(r.status).toBe(200);
     expect(r.body.data.connection).toMatchObject({ needsToken: false, lastError: null, status: 'bound' });
     expect(conn(DHAN_REF)).toMatchObject({ pullShard: 'pull', nextPollAt: '2026-12-02T10:00:00.000Z' });
-    expect(await openCredential({ userId: 'u1', connectionRef: DHAN_REF }, conn(DHAN_REF).cred, kms)).toMatchObject({ accessToken: 'dhan-NEW-token-0123456789' });
+    expect(await openCredential({ userId: 'u1', connectionRef: DHAN_REF }, conn(DHAN_REF).cred, masterKey)).toMatchObject({ accessToken: 'dhan-NEW-token-0123456789' });
     expect(everything()).not.toContain('dhan-NEW-token');
   });
 

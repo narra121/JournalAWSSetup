@@ -5,7 +5,7 @@ import { fail, ok, readJson } from '../../http';
 import { bindingRequestProblem, notFound, resolveBinding } from '../binding';
 import { getConnection, toConnectionView, type Connection } from '../connections';
 import { connectionRefOf } from '../ingest';
-import { openCredential, type KmsLike } from './crypto';
+import { openCredential, type MasterKeySource } from './crypto';
 import { verifyDhan } from './dhan';
 import { verifyIbkr } from './ibkr';
 import { oandaAccounts, oandaSummary } from './oanda';
@@ -15,7 +15,7 @@ import { isPullPlatform, TokenError, TransientError, type Credential, type PullD
 export interface PullRouteOptions {
   now?: () => Date;
   fetch?: typeof fetch;
-  kms?: KmsLike;
+  masterKey?: MasterKeySource;
 }
 
 const str = (v: unknown, pattern: RegExp): string | undefined => (typeof v === 'string' && pattern.test(v.trim()) ? v.trim() : undefined);
@@ -89,7 +89,7 @@ const brokerProblem = (c: Parameters<typeof fail>[0], err: unknown) => {
 };
 
 /** Mounted at `/pulls` under `/v1/sync`: connect, update the token, test. Disconnect, backfill and the list stay on `/connections`. */
-export function pullApp({ now = () => new Date(), fetch: fetchFn = fetch, kms }: PullRouteOptions = {}): Hono<AppEnv> {
+export function pullApp({ now = () => new Date(), fetch: fetchFn = fetch, masterKey }: PullRouteOptions = {}): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const deps = (): PullDeps => ({ fetch: fetchFn, now });
 
@@ -113,7 +113,7 @@ export function pullApp({ now = () => new Date(), fetch: fetchFn = fetch, kms }:
 
     const binding = await resolveBinding(c, userId, verified, body!, now());
     if ('response' in binding) return binding.response;
-    const created = await putPullConnection({ userId, platform, ...verified, accountId: binding.accountId, accountName: binding.accountName, backfillFrom: binding.backfillFrom, now: now(), kms });
+    const created = await putPullConnection({ userId, platform, ...verified, accountId: binding.accountId, accountName: binding.accountName, backfillFrom: binding.backfillFrom, now: now(), masterKey });
     return ok(c, { connection: toConnectionView(created) }, 201);
   });
 
@@ -142,7 +142,7 @@ export function pullApp({ now = () => new Date(), fetch: fetchFn = fetch, kms }:
       return brokerProblem(c, err);
     }
     if (verified instanceof Response) return verified;
-    await replaceCredential(userId, conn.connectionRef, verified.credential, verified.tokenExpiresAt, now(), kms);
+    await replaceCredential(userId, conn.connectionRef, verified.credential, verified.tokenExpiresAt, now(), masterKey);
     return ok(c, { connection: toConnectionView((await getConnection(userId, conn.connectionRef))!) });
   });
 
@@ -152,7 +152,7 @@ export function pullApp({ now = () => new Date(), fetch: fetchFn = fetch, kms }:
     if (conn instanceof Response) return conn;
     const platform = conn.platform as PullPlatform;
     try {
-      const credential = await openCredential<Credential>({ userId, connectionRef: conn.connectionRef }, conn.cred!, kms);
+      const credential = await openCredential<Credential>({ userId, connectionRef: conn.connectionRef }, conn.cred!, masterKey);
       let tokenExpiresAt = conn.tokenExpiresAt ?? null;
       if (platform === 'dhan') await verifyDhan(credential as any, deps());
       else if (platform === 'ibkr') await verifyIbkr(credential as any, deps(), false);

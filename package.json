@@ -30,7 +30,6 @@
   "dependencies": {
     "@aws-sdk/client-cognito-identity-provider": "^3.1166.0",
     "@aws-sdk/client-dynamodb": "^3.1166.0",
-    "@aws-sdk/client-kms": "^3.1166.0",
     "@aws-sdk/client-s3": "^3.1166.0",
     "@aws-sdk/client-ses": "^3.1166.0",
     "@aws-sdk/client-ssm": "^3.1166.0",

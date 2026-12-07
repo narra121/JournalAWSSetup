@@ -2,7 +2,7 @@ import { QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { ddb } from '../../../shared/dynamo';
 import { connectionRefOf } from '../ingest';
 import type { Connection } from '../connections';
-import { sealCredential, type KmsLike } from './crypto';
+import { sealCredential, type MasterKeySource } from './crypto';
 import type { Credential, PullPlatform } from './types';
 
 export const DUE_INDEX = 'pull-due-gsi';
@@ -22,14 +22,14 @@ export interface NewPullConnection {
   credential: Credential;
   tokenExpiresAt: string | null;
   now: Date;
-  kms?: KmsLike;
+  masterKey?: MasterKeySource;
 }
 
 /** Creates the connection already bound and due now, or takes over an existing one (same platform, server and account) with the new credential and history, keeping its counters. */
 export async function putPullConnection(p: NewPullConnection): Promise<Connection> {
   const ref = connectionRefOf(p.platform, p.brokerServer, p.brokerAccount);
   const at = p.now.toISOString();
-  const cred = await sealCredential({ userId: p.userId, connectionRef: ref }, p.credential, p.kms);
+  const cred = await sealCredential({ userId: p.userId, connectionRef: ref }, p.credential, p.masterKey);
   const r = await ddb.send(
     new UpdateCommand({
       TableName: table(),
@@ -110,8 +110,8 @@ export const unschedule = (userId: string, ref: string) => patchConnection(userI
 export const schedule = (userId: string, ref: string, nextPollAt: string) => patchConnection(userId, ref, { pullShard: 'pull', nextPollAt });
 
 /** A new credential after the user pasted a token again: not flagged any more, polled now. */
-export async function replaceCredential(userId: string, ref: string, credential: Credential, tokenExpiresAt: string | null, now: Date, kms?: KmsLike): Promise<boolean> {
-  const cred = await sealCredential({ userId, connectionRef: ref }, credential, kms);
+export async function replaceCredential(userId: string, ref: string, credential: Credential, tokenExpiresAt: string | null, now: Date, masterKey?: MasterKeySource): Promise<boolean> {
+  const cred = await sealCredential({ userId, connectionRef: ref }, credential, masterKey);
   return patchConnection(userId, ref, { cred, tokenExpiresAt, needsToken: false, lastError: null, failCount: 0, pullShard: 'pull', nextPollAt: now.toISOString() });
 }
 

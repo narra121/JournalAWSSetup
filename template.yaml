@@ -703,30 +703,6 @@ Resources:
         - AttributeName: sk
           KeyType: RANGE
 
-  # Wraps the data keys that seal broker tokens stored for server pulls. Retained: deleting it makes every stored token unreadable.
-  PullCredentialKey:
-    Type: AWS::KMS::Key
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      Description: !Sub "TradeQut ${StageName} broker credentials for server pulls"
-      EnableKeyRotation: true
-      KeyPolicy:
-        Version: '2012-10-17'
-        Statement:
-          - Sid: AccountAdmin
-            Effect: Allow
-            Principal:
-              AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root"
-            Action: kms:*
-            Resource: "*"
-
-  PullCredentialKeyAlias:
-    Type: AWS::KMS::Alias
-    Properties:
-      AliasName: !Sub "alias/tradequt-${StageName}-pull-credentials"
-      TargetKeyId: !Ref PullCredentialKey
-
   IngestTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
@@ -919,6 +895,7 @@ Resources:
                   - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${AdminSecretParamName}"
                   - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${AdminJwtSecretParamName}"
                   - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${AdConfigParamName}"
+                  - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/tradequt/${Environment}/pullMasterKey"
                   - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/tradequt/${Environment}/stripe/*"
               - Sid: SendMail
                 Effect: Allow
@@ -935,12 +912,6 @@ Resources:
                 Condition:
                   StringEquals:
                     kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
-              - Sid: PullCredentials
-                Effect: Allow
-                Action:
-                  - kms:GenerateDataKey
-                  - kms:Decrypt
-                Resource: !GetAtt PullCredentialKey.Arn
               - Sid: Cognito
                 Effect: Allow
                 Action:
@@ -991,7 +962,7 @@ Resources:
           INGEST_TABLE: !Ref IngestTable
           API_KEYS_TABLE: !Ref ApiKeysTable
           INGEST_BACKFILL_DONE: !Ref IngestBackfillDone
-          PULL_KMS_KEY_ID: !GetAtt PullCredentialKey.Arn
+          PULL_MASTER_KEY_PARAM: !Sub "/tradequt/${Environment}/pullMasterKey"
           IMAGES_BUCKET: !Ref ImagesBucket
           ERROR_REPORTS_BUCKET: !Ref ErrorReportsBucket
           USER_POOL_ID: !Ref UserPool
@@ -1213,7 +1184,7 @@ Resources:
           USAGE_TABLE: !Ref UsageTable
           INGEST_TABLE: !Ref IngestTable
           INGEST_BACKFILL_DONE: !Ref IngestBackfillDone
-          PULL_KMS_KEY_ID: !GetAtt PullCredentialKey.Arn
+          PULL_MASTER_KEY_PARAM: !Sub "/tradequt/${Environment}/pullMasterKey"
           USER_POOL_ID_PARAM: !Sub "/tradequt/${Environment}/userPoolId"
           GEMINI_API_KEY_PARAM: !Ref GeminiApiKeyParamName
           GEMINI_REQUEST_TIMEOUT_MS: "55000"
@@ -1232,6 +1203,7 @@ Resources:
               Action: ssm:GetParameter
               Resource:
                 - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/tradequt/${Environment}/userPoolId"
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/tradequt/${Environment}/pullMasterKey"
                 - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GeminiApiKeyParamName}"
                 - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${OpenRouterApiKeyParamName}"
             - Effect: Allow
@@ -1271,11 +1243,6 @@ Resources:
                 - !GetAtt UsageTable.Arn
                 - !GetAtt IngestTable.Arn
                 - !Sub "${IngestTable.Arn}/index/*"
-            - Effect: Allow
-              Action:
-                - kms:GenerateDataKey
-                - kms:Decrypt
-              Resource: !GetAtt PullCredentialKey.Arn
             - Effect: Allow
               Action: sqs:SendMessage
               Resource: !GetAtt StatsDLQ.Arn

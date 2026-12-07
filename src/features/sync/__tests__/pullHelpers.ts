@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { KmsLike } from '../pull/crypto';
+import type { MasterKeySource } from '../pull/crypto';
 import type { PullDeps } from '../pull/types';
 
 export interface Call {
@@ -28,24 +28,8 @@ export function mockFetch(routes: [RegExp, Reply | ((n: number, url: string) => 
 
 export const depsAt = (iso: string, fetchFn: typeof fetch): PullDeps => ({ fetch: fetchFn, now: () => new Date(iso), sleep: async () => undefined });
 
-/** Behaves like KMS for the two calls used: the data key is returned in the clear and as a blob only the same encryption context opens. */
-export function fakeKms(): KmsLike & { sent: string[] } {
-  const keys = new Map<string, { key: Buffer; context: string }>();
-  const sent: string[] = [];
-  return {
-    sent,
-    send: async (cmd: any) => {
-      const name = cmd.constructor.name;
-      sent.push(name);
-      if (name === 'GenerateDataKeyCommand') {
-        const key = randomBytes(32);
-        const blob = randomBytes(24);
-        keys.set(blob.toString('hex'), { key, context: JSON.stringify(cmd.input.EncryptionContext) });
-        return { Plaintext: key, CiphertextBlob: blob };
-      }
-      const entry = keys.get(Buffer.from(cmd.input.CiphertextBlob).toString('hex'));
-      if (!entry || entry.context !== JSON.stringify(cmd.input.EncryptionContext)) throw Object.assign(new Error('InvalidCiphertext'), { name: 'InvalidCiphertextException' });
-      return { Plaintext: entry.key };
-    },
-  };
+/** A fixed random master key, as the SSM parameter would hold. */
+export function fakeMasterKey(): MasterKeySource {
+  const key = randomBytes(32);
+  return async () => key;
 }
