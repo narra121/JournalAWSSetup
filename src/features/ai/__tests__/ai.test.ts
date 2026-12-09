@@ -139,7 +139,7 @@ describe('gemini client', () => {
       expect(timeouts).toEqual([50_000, 20_000]);
     });
 
-    it('a call without timeoutMs gets a 50 s deadline, below the Web Function timeout (BE-012)', async () => {
+    it('a call without timeoutMs gets a 50 s deadline, below the API function timeout (BE-012)', async () => {
       const timeouts: number[] = [];
       const spy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => { timeouts.push(ms); return new AbortController().signal; });
       const ok = () => okJson({ candidates: [{ content: { parts: [{ text: 'x' }] } }] });

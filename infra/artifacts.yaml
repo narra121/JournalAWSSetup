@@ -19,7 +19,7 @@ Resources:
         IgnorePublicAcls: true
         BlockPublicPolicy: true
         RestrictPublicBuckets: true
-      # Zip keys are content hashes (web/<stage>/<sha256>.zip): the current object of a key is never expired, only
+      # Zip keys are content hashes (api/<stage>/<sha256>.zip): the current object of a key is never expired, only
       # superseded versions of the same key (re-uploads of identical bytes). templates/ copies are only read while a change set is created.
       LifecycleConfiguration:
         Rules:

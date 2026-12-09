@@ -5,11 +5,11 @@ Trading journal API: Cognito auth, DynamoDB, S3, Stripe billing, AI features (Op
 How it is built and where to change things: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Operations and cut-over notes: [docs/runbooks/](docs/runbooks/operations.md).
 
 ```
-Browser ─> CloudFront (api.tradequt.com, OAC, SigV4) ─> Lambda Web Function  (Hono app, nodejs24.x, all /v1 routes)
+Browser ─> CloudFront (api.tradequt.com) ─> Lambda function URL  (API Function: Hono app, nodejs24.x, all /v1 routes)
 Cognito triggers · Trades stream · schedules       ─> Lambda Event Function (one dispatcher)
 ```
 
-- **Web Function** `<StageName>-api` (`<StageName>` is `tradequt-dev` or `tradequt-prod`): one Hono app (`src/app`). Cognito JWTs are verified in-process
+- **API Function** `<StageName>-api` (`<StageName>` is `tradequt-dev` or `tradequt-prod`): one Hono app (`src/app`). Cognito JWTs are verified in-process
   (`aws-jwt-verify`), admin tokens by the admin authorizer logic, CORS replicates the former API Gateway configuration.
   Existing handlers under `src/handlers/*` run unchanged behind an adapter (`src/app/http/adapter.ts`).
 - **Event Function** `<StageName>-events` (`src/app/events.ts`): Cognito PreSignUp/PostConfirmation, the Trades
@@ -78,10 +78,9 @@ Unknown routes answer `404 ROUTE_NOT_FOUND`. Chat streams report a failure after
 
 Responses AWS generates itself cannot carry this body: they are HTML or plain text. CloudFront Functions do not run on
 origin 4xx/5xx, and a CloudFront custom error response would also replace the app's own JSON for the same status. This covers
-the Lambda Web Function throttle `429` (HTML, seen on a cold burst of 300 requests; the `live` endpoint allows 100 requests/s
-on dev, 300 on prod) and CloudFront's own pages (`405` for TRACE and `414` for URLs over 8 KB were measured; `502`/`504` for an
+the Lambda throttle `429` (not the app's body; a regular function serves one request per instance and the account concurrency limit is 10 until the Service Quotas increase is granted) and CloudFront's own pages (`405` for TRACE and `414` for URLs over 8 KB were measured; `502`/`504` for an
 unreachable or too slow origin could not be reproduced). `ApiResponseHeadersPolicy` in `template.yaml` (managed security headers
-plus CORS, `OriginOverride: false`) is on both cache behaviors so responses that come back from the Web Function endpoint keep
+plus CORS, `OriginOverride: false`) is on both cache behaviors so responses that come back from the function URL keep
 CORS headers; the pages CloudFront produces without asking the origin carry none (measured on the 405 and 414), so a browser
 reports those as a network failure. Clients must treat a non-JSON error body as "message unknown" and show text for the status.
 

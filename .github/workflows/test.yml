@@ -24,7 +24,7 @@ jobs:
         run: bun run test
       - name: Typecheck
         run: bunx tsc --noEmit
-      - name: Template lint (SAM >= 1.172.1, cfn-lint >= 1.60.0 knows the Web Function types)
+      - name: Template lint (SAM >= 1.172.1, cfn-lint >= 1.60.0)
         run: |
           pip install "aws-sam-cli>=1.172.1"
           pip install "cfn-lint>=1.60.0"

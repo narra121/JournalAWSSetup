@@ -49,7 +49,7 @@ export async function toApiGatewayEvent(c: Context<AppEnv>, routeKey: string): P
   const claims = c.get('claims');
   const requestId = c.get('requestId');
   const now = new Date();
-  const socketIp = (c.env as any)?.incoming?.socket?.remoteAddress || '';
+  const socketIp = (c.env as any)?.requestContext?.http?.sourceIp || (c.env as any)?.incoming?.socket?.remoteAddress || '';
 
   return {
     version: '2.0',

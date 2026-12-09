@@ -50,7 +50,7 @@ export function backup(stage, outDir) {
   save(
     'REVERT.md',
     `# Revert ${stack} (${ts})\n\n` +
-      `1. Bad app code: \`aws lambda-web update-web-function-endpoint --function-name ${stack}-api --endpoint-name live --revision-weights '[{"revisionId":"<previous>","weight":100}]'\`\n` +
+      `1. Bad app code: \`aws lambda update-function-code --function-name ${stack}-api --s3-bucket <CodeBucketName> --s3-key api/<stage>/<previous sha256>.zip --s3-object-version <previous version id>\`\n` +
       `2. Infra: redeploy the pre-change template (\`template-original.json\` here, parameters in \`stack.json\`) with \`aws cloudformation deploy\`.\n` +
       `3. Data: \`aws dynamodb restore-table-from-backup --target-table-name <t>-restored --backup-arn <arn from dynamodb-backups.json>\` (or point-in-time restore), verify, copy items back.\n`,
   );

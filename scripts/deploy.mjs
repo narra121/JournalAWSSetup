@@ -36,9 +36,9 @@ const bucket = stackOutputs('tradequt-artifacts').CodeBucketName;
 function upload(file, key) {
   return aws(['s3api', 'put-object', '--bucket', bucket, '--key', key, '--body', file]).VersionId;
 }
-const webKey = `web/${stage}/${built.web.sha256}.zip`;
+const apiKey = `api/${stage}/${built.api.sha256}.zip`;
 const eventsKey = `events/${stage}/${built.events.sha256}.zip`;
-const webVersion = upload(built.web.zip, webKey);
+const apiVersion = upload(built.api.zip, apiKey);
 const eventsVersion = upload(built.events.zip, eventsKey);
 
 const templateKey = `templates/${stage}/${Date.now()}.yaml`;
@@ -53,8 +53,8 @@ assertDeclared(overrides, declared);
 
 const explicit = {
   CodeBucket: bucket,
-  WebCodeKey: webKey,
-  WebCodeVersion: webVersion,
+  ApiCodeKey: apiKey,
+  ApiCodeVersion: apiVersion,
   EventsCodeKey: eventsKey,
   EventsCodeVersion: eventsVersion,
 };
