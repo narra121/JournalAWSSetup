@@ -612,6 +612,175 @@
       }
      }
     },
+    "RequestReferenceData": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "symbol": {
+       "type": "string",
+       "id": 110100
+      },
+      "exchange": {
+       "type": "string",
+       "id": 110101
+      }
+     }
+    },
+    "ResponseReferenceData": {
+     "edition": "proto2",
+     "fields": {
+      "template_id": {
+       "rule": "required",
+       "type": "int32",
+       "id": 154467
+      },
+      "user_msg": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132760
+      },
+      "rp_code": {
+       "rule": "repeated",
+       "type": "string",
+       "id": 132766
+      },
+      "presence_bits": {
+       "type": "uint32",
+       "id": 149138
+      },
+      "clear_bits": {
+       "type": "uint32",
+       "id": 154571
+      },
+      "symbol": {
+       "type": "string",
+       "id": 110100
+      },
+      "exchange": {
+       "type": "string",
+       "id": 110101
+      },
+      "exchange_symbol": {
+       "type": "string",
+       "id": 110114
+      },
+      "symbol_name": {
+       "type": "string",
+       "id": 100003
+      },
+      "trading_symbol": {
+       "type": "string",
+       "id": 157095
+      },
+      "trading_exchange": {
+       "type": "string",
+       "id": 157096
+      },
+      "product_code": {
+       "type": "string",
+       "id": 100749
+      },
+      "instrument_type": {
+       "type": "string",
+       "id": 110116
+      },
+      "underlying_symbol": {
+       "type": "string",
+       "id": 101026
+      },
+      "expiration_date": {
+       "type": "string",
+       "id": 100067
+      },
+      "currency": {
+       "type": "string",
+       "id": 154382
+      },
+      "put_call_indicator": {
+       "type": "string",
+       "id": 100109
+      },
+      "tick_size_type": {
+       "type": "string",
+       "id": 154167
+      },
+      "price_display_format": {
+       "type": "string",
+       "id": 154390
+      },
+      "is_tradable": {
+       "type": "string",
+       "id": 154844
+      },
+      "is_underlying_for_binary_contrats": {
+       "type": "string",
+       "id": 154952
+      },
+      "strike_price": {
+       "type": "double",
+       "id": 100066
+      },
+      "ftoq_price": {
+       "type": "double",
+       "id": 154384
+      },
+      "qtof_price": {
+       "type": "double",
+       "id": 154385
+      },
+      "min_qprice_change": {
+       "type": "double",
+       "id": 154386
+      },
+      "min_fprice_change": {
+       "type": "double",
+       "id": 154387
+      },
+      "single_point_value": {
+       "type": "double",
+       "id": 154389
+      },
+      "min_qprice_change_precision": {
+       "type": "int32",
+       "id": 153068
+      }
+     },
+     "nested": {
+      "PresenceBits": {
+       "values": {
+        "EXCHANGE_SYMBOL": 1,
+        "SYMBOL_NAME": 2,
+        "PRODUCT_CODE": 4,
+        "INSTRUMENT_TYPE": 8,
+        "UNDERLYING_SYMBOL": 16,
+        "EXPIRATION_DATE": 32,
+        "CURRENCY": 64,
+        "PUT_CALL_INDICATOR": 128,
+        "STRIKE_PRICE": 256,
+        "FPRICE_TO_QPRICE": 512,
+        "QPRICE_TO_FPRICE": 1024,
+        "MIN_QPRICE_CHANGE": 2048,
+        "MIN_FRPICE_CHANGE": 4096,
+        "SINGLE_POINT_VALUE": 8192,
+        "TICK_SIZE_TYPE": 16384,
+        "PRICE_DISPLAY_FORMAT": 32768,
+        "IS_TRADABLE": 65536,
+        "TRADING_SYMBOL": 131072,
+        "TRADING_EXCHANGE": 262144,
+        "IS_UNDERLYING_FOR_BINARY_CONTRACTS": 8388608
+       }
+      }
+     }
+    },
     "RequestHeartbeat": {
      "edition": "proto2",
      "fields": {

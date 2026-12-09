@@ -11,7 +11,7 @@ if (!dir) throw new Error('Usage: node scripts/rithmic-proto.mjs <kit proto dir>
 
 const FILES = [
   'base', 'forced_logout', 'exchange_order_notification',
-  'request_login', 'response_login', 'request_logout', 'response_logout', 'request_heartbeat', 'response_heartbeat',
+  'request_login', 'response_login', 'request_logout', 'response_logout', 'request_reference_data', 'response_reference_data', 'request_heartbeat', 'response_heartbeat',
   'request_rithmic_system_info', 'response_rithmic_system_info', 'request_account_list', 'response_account_list',
   'request_product_rms_info', 'response_product_rms_info', 'request_show_fill_history', 'response_show_fill_history',
   'request_show_order_history_dates', 'response_show_order_history_dates', 'request_show_order_history_summary', 'response_show_order_history_summary',

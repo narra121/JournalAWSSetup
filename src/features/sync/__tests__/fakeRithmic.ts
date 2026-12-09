@@ -13,6 +13,7 @@ export interface FakeFill {
   price: number;
   ssboe: number;
   usecs?: number;
+  instrumentType?: string;
 }
 
 export interface FakeAccount {
@@ -35,6 +36,8 @@ export interface FakeRithmic {
   accounts: FakeAccount[];
   /** Commission per contract by product code; `null` makes the RMS request fail. */
   rates: Record<string, number> | null;
+  /** ResponseReferenceData fields by symbol; a symbol not listed is answered with rp_code 7. */
+  reference: Record<string, Record<string, unknown>>;
   /** Fill history rows; a request returns the rows of its account inside [start, finish], at most `max_record_count`. */
   fills: FakeFill[];
   /** Order-history days (CCYYMMDD → fills), served only by the 318/324 requests. */
@@ -51,7 +54,7 @@ export interface FakeRithmic {
 
 const fillRow = (f: FakeFill) => ({
   rq_handler_rp_code: ['0'], basket_id: f.basket, fill_id: f.fillId, account_id: f.account, symbol: f.symbol, exchange: f.exchange ?? 'CME', transaction_type: f.side,
-  fill_price: f.price, fill_size: f.size, ssboe: f.ssboe, usecs: f.usecs ?? 0,
+  fill_price: f.price, fill_size: f.size, ssboe: f.ssboe, usecs: f.usecs ?? 0, ...(f.instrumentType ? { instrument_type: f.instrumentType } : {}),
 });
 
 const notification = (f: FakeFill) => ({
@@ -59,7 +62,7 @@ const notification = (f: FakeFill) => ({
   fill_price: f.price, fill_size_64: f.size, ssboe: f.ssboe, usecs: f.usecs ?? 0,
 });
 
-export async function startFakeRithmic(init: Partial<Pick<FakeRithmic, 'systems' | 'accounts' | 'fills' | 'rates' | 'orderDays'>> = {}): Promise<FakeRithmic> {
+export async function startFakeRithmic(init: Partial<Pick<FakeRithmic, 'systems' | 'accounts' | 'fills' | 'rates' | 'orderDays' | 'reference'>> = {}): Promise<FakeRithmic> {
   const wss = new WebSocketServer({ port: 0, host: '127.0.0.1', perMessageDeflate: false });
   await new Promise<void>((r) => wss.once('listening', () => r()));
   const port = (wss.address() as { port: number }).port;
@@ -71,6 +74,7 @@ export async function startFakeRithmic(init: Partial<Pick<FakeRithmic, 'systems'
     systems: init.systems ?? ['Rithmic Test'],
     accounts: init.accounts ?? [{ id: 'ACC1', currency: 'USD' }],
     rates: init.rates === undefined ? { ES: 2.5 } : init.rates,
+    reference: init.reference ?? {},
     fills: init.fills ?? [],
     orderDays: init.orderDays ?? {},
     forceLogoutOn: null,
@@ -112,6 +116,9 @@ export async function startFakeRithmic(init: Partial<Pick<FakeRithmic, 'systems'
           .slice(0, req.max_record_count);
         for (const f of rows) send(TEMPLATE.FILL_HISTORY_REPLY, fillRow(f));
         send(TEMPLATE.FILL_HISTORY_REPLY, { rp_code: [rows.length ? '0' : '7'] });
+      } else if (t === TEMPLATE.REFERENCE_DATA) {
+        const c = fake.reference[req.symbol];
+        send(TEMPLATE.REFERENCE_DATA_REPLY, c ? { rp_code: ['0'], symbol: req.symbol, exchange: req.exchange, ...c } : { rp_code: ['7', 'no data'] });
       } else if (t === TEMPLATE.ORDER_DATES) {
         send(TEMPLATE.ORDER_DATES_REPLY, { rq_handler_rp_code: ['0'], date: Object.keys(fake.orderDays) });
         send(TEMPLATE.ORDER_DATES_REPLY, { rp_code: ['0'] });

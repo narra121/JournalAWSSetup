@@ -1,3 +1,4 @@
+import { makeLogger } from '../../../../shared/logger';
 import { POINT_VALUE } from '../../../import/parsers/futuresFiles';
 import { connectionRefOf } from '../../ingest';
 import { DAY_MS, MIN_MS_LEFT } from '../http';
@@ -57,8 +58,51 @@ const sideOf = (v: unknown): 'BUY' | 'SELL' | null => {
 
 const timeOf = (r: Row): number | null => (typeof r.ssboe === 'number' ? r.ssboe * 1000 + Math.floor((r.usecs ?? 0) / 1000) : null);
 
-/** One FillItem (CONTRACT §4, §12.7), or one that processFills rejects with `rejectReason`. */
-function toItem(r: Row, fees: Map<string, number>): Record<string, any> | null {
+/** What Rithmic's reference data says about one contract; a field Rithmic did not send is absent. */
+interface ContractInfo {
+  pointValue?: number;
+  productCode?: string;
+  instrumentType?: string;
+}
+
+const contractKey = (symbol: string, exchange: unknown) => `${exchange ?? ''}:${symbol}`;
+
+/** `instrument_type` texts that are not an outright future (the kit's InstrumentType enum, any spelling). */
+const NOT_FUTURES = /OPTION|STRATEGY|SPREAD|EQUITY|INDEX|SYNTHETIC/i;
+
+/**
+ * Point value, product code and instrument type per contract (Reference Data 14/15). A contract Rithmic does not answer for
+ * (an expired month, for one) is left out; the first failed request ends the lookups and the fills keep the other sources.
+ */
+async function referenceData(s: RithmicSession, fills: Iterable<Row>, deps: PullDeps): Promise<Map<string, ContractInfo>> {
+  const wanted = new Map<string, { symbol: string; exchange: unknown }>();
+  for (const r of fills) if (r.symbol) wanted.set(contractKey(r.symbol, r.exchange), { symbol: r.symbol, exchange: r.exchange });
+  const out = new Map<string, ContractInfo>();
+  for (const [key, { symbol, exchange }] of wanted) {
+    if ((deps.msLeft?.() ?? Infinity) < MIN_MS_LEFT) break;
+    let end: Row;
+    try {
+      ({ end } = await s.request(TEMPLATE.REFERENCE_DATA, { symbol, ...(exchange ? { exchange } : {}) }, TEMPLATE.REFERENCE_DATA_REPLY));
+    } catch (err) {
+      if (!(err instanceof TransientError)) throw err;
+      makeLogger().warn('rithmic-reference-data-failed', { symbol, exchange, error: err.message });
+      break;
+    }
+    if (end.rp_code[0] !== '0') continue;
+    out.set(key, {
+      ...(typeof end.single_point_value === 'number' && end.single_point_value > 0 ? { pointValue: end.single_point_value } : {}),
+      ...(end.product_code ? { productCode: end.product_code } : {}),
+      ...(end.instrument_type ? { instrumentType: end.instrument_type } : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * One FillItem (CONTRACT §4, §12.7), or one that processFills rejects with `rejectReason`. The point value comes from the contract's
+ * reference data, else from another month of the same product in `byProduct`, else from `POINT_VALUE`.
+ */
+function toItem(r: Row, fees: Map<string, number>, contracts: Map<string, ContractInfo>, byProduct: Map<string, number>): Record<string, any> | null {
   const at = timeOf(r);
   const basket = r.basket_id;
   const fillId = r.fill_id;
@@ -67,12 +111,16 @@ function toItem(r: Row, fees: Map<string, number>): Record<string, any> | null {
   const quantity = Number(r.fill_size_64 ?? r.fill_size);
   const side = sideOf(r.transaction_type);
   const contract = contractOf(r.symbol, at);
+  const info = contracts.get(contractKey(r.symbol, r.exchange));
   const base = { kind: 'fill', ref, fillId: ref, orderId: basket, symbol: contract?.symbol ?? r.symbol, exchange: r.exchange, assetClass: 'futures', side, quantity, price: r.fill_price, time: new Date(at).toISOString() };
-  const root = contract?.root ?? r.symbol;
-  if (POINT_VALUE[root] == null) return { ...base, rejectReason: `Unknown futures contract ${root}: its point value is missing.` };
+  const type = info?.instrumentType ?? r.instrument_type;
+  if (type && NOT_FUTURES.test(type)) return { ...base, rejectReason: `Rithmic ${type} fills are not imported; only futures are.` };
+  const root = info?.productCode ?? contract?.root ?? r.symbol;
+  const pointValue = info?.pointValue ?? byProduct.get(root) ?? POINT_VALUE[root];
+  if (pointValue == null) return { ...base, rejectReason: `Unknown futures contract ${root}: its point value is missing.` };
   if (!side) return { ...base, rejectReason: `Unknown buy/sell value "${r.transaction_type}".` };
   const rate = fees.get(root);
-  return { ...base, contractMultiplier: POINT_VALUE[root], ...(rate !== undefined ? { fee: rate * quantity } : {}) };
+  return { ...base, contractMultiplier: pointValue, ...(rate !== undefined ? { fee: rate * quantity } : {}) };
 }
 
 /** Commission per contract by product code (RMS rows whose presence bit 64 is set). */
@@ -136,7 +184,7 @@ export const rithmicConnector: Connector<RithmicCredential> = {
     const cursor: Record<string, any> = { ...(state.cursor ?? {}) };
     const fromMs = sweeping ? Math.max(Date.parse(state.backfillFrom!), cursor.sweep ? Date.parse(cursor.sweep) : 0) : cursor.through ? Date.parse(cursor.through) - OVERLAP_MS : now.getTime() - FIRST_POLL_MS;
 
-    const { fills, fees, notes, reachedS } = await withSession(deps, credential, async (s) => {
+    const { fills, fees, notes, reachedS, contracts } = await withSession(deps, credential, async (s) => {
       const account = (await listAccounts(s)).find((a) => a.accountId === state.brokerAccount);
       if (!account) throw new TransientError(`Rithmic account ${state.brokerAccount} is not on this login.`);
       const notes = new Set<string>();
@@ -156,10 +204,12 @@ export const rithmicConnector: Connector<RithmicCredential> = {
         start = end;
       }
       if (empty.length) for (const r of await orderHistoryFills(s, account, empty)) fills.set(`${r.basket_id}:${r.fill_id}`, r);
-      return { fills, fees, notes, reachedS: start };
+      return { fills, fees, notes, reachedS: start, contracts: await referenceData(s, fills.values(), deps) };
     });
 
-    const items = [...fills.values()].map((r) => toItem(r, fees)).filter((i): i is Record<string, any> => i !== null).sort((a, b) => a.time.localeCompare(b.time) || a.ref.localeCompare(b.ref));
+    const byProduct = new Map<string, number>();
+    for (const c of contracts.values()) if (c.productCode && c.pointValue) byProduct.set(c.productCode, c.pointValue);
+    const items = [...fills.values()].map((r) => toItem(r, fees, contracts, byProduct)).filter((i): i is Record<string, any> => i !== null).sort((a, b) => a.time.localeCompare(b.time) || a.ref.localeCompare(b.ref));
     const warning = notes.size ? { warning: [...notes].join(' ') } : {};
     if (reachedS < nowS) {
       const reached = new Date(reachedS * 1000).toISOString();

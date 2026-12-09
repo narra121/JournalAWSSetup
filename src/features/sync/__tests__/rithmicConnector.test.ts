@@ -96,6 +96,64 @@ describe('fill mapping', () => {
   });
 });
 
+describe('reference data', () => {
+  const future = (productCode: string, pointValue: number) => ({ product_code: productCode, instrument_type: 'Future', single_point_value: pointValue, min_qprice_change: 0.1 });
+
+  it('asks once per contract and prices a product missing from the built-in table with the point value Rithmic sends', async () => {
+    fake.reference = { MGCZ6: future('MGC', 10) };
+    fake.fills = [fill(1, { symbol: 'MGCZ6', exchange: 'COMEX' }), fill(2, { symbol: 'MGCZ6', exchange: 'COMEX', side: 'SELL', price: 4010 })];
+    const res = await poll();
+    expect(requestsOf(TEMPLATE.REFERENCE_DATA).map((r) => [r.symbol, r.exchange])).toEqual([['MGCZ6', 'COMEX']]);
+    expect(res.items.map((i) => [i.symbol, i.assetClass, i.contractMultiplier, i.rejectReason])).toEqual([
+      ['MGC 12-26', 'futures', 10, undefined],
+      ['MGC 12-26', 'futures', 10, undefined],
+    ]);
+  });
+
+  it('uses the point value Rithmic sends over the built-in table', async () => {
+    fake.reference = { ESZ6: future('ES', 49) };
+    fake.fills = [fill(1)];
+    expect((await poll()).items[0].contractMultiplier).toBe(49);
+  });
+
+  it('gives a month Rithmic does not answer for the point value of another month of the same product', async () => {
+    fake.reference = { MGCZ6: future('MGC', 10) };
+    fake.fills = [fill(1, { symbol: 'MGCQ6' }), fill(2, { symbol: 'MGCZ6' })];
+    const res = await poll();
+    expect(res.items.map((i) => [i.symbol, i.contractMultiplier])).toEqual([
+      ['MGC 08-26', 10],
+      ['MGC 12-26', 10],
+    ]);
+  });
+
+  it('falls back to the built-in table when Rithmic refuses, and still rejects a product neither knows', async () => {
+    fake.fills = [fill(1), fill(2), fill(3, { symbol: 'ZNZ6' })];
+    const res = await poll();
+    expect(requestsOf(TEMPLATE.REFERENCE_DATA).map((r) => r.symbol)).toEqual(['ESZ6', 'ZNZ6']);
+    expect(res.items.map((i) => i.contractMultiplier ?? i.rejectReason)).toEqual([50, 50, 'Unknown futures contract ZN: its point value is missing.']);
+  });
+
+  it('stops asking after a lookup fails and keeps the fills with the built-in values', async () => {
+    fake.dropOn = TEMPLATE.REFERENCE_DATA;
+    fake.fills = [fill(1), fill(2, { symbol: 'NQZ6' })];
+    const res = await poll();
+    expect(requestsOf(TEMPLATE.REFERENCE_DATA)).toHaveLength(1);
+    expect(res.items.map((i) => i.contractMultiplier)).toEqual([50, 20]);
+  });
+
+  it('rejects options, spreads and equities by the instrument type of the reference data or of the fill', async () => {
+    fake.reference = { 'ESZ6 C6000': { product_code: 'ES', instrument_type: 'Future Option', single_point_value: 50 }, 'ESZ6-ESH7': { product_code: 'ES', instrument_type: 'Future Strategy', single_point_value: 50 } };
+    fake.fills = [fill(1, { symbol: 'ESZ6 C6000' }), fill(2, { symbol: 'ESZ6-ESH7' }), fill(3, { symbol: 'AAPL', instrumentType: 'Equity' }), fill(4, { instrumentType: 'Future' })];
+    const res = await poll();
+    expect(res.items.map((i) => i.rejectReason ?? i.contractMultiplier)).toEqual([
+      'Rithmic Future Option fills are not imported; only futures are.',
+      'Rithmic Future Strategy fills are not imported; only futures are.',
+      'Rithmic Equity fills are not imported; only futures are.',
+      50,
+    ]);
+  });
+});
+
 describe('10 000 row windows', () => {
   it('halves a window that returns a full page and reads both halves', async () => {
     const base = sec('2026-12-01T00:00:00Z');
