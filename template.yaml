@@ -1036,6 +1036,21 @@ Resources:
             Protection: true
             Override: true
 
+  # The function URL keeps only the first entry of X-Forwarded-For, which would be the client's own; dropping it here leaves CloudFront's entry, the viewer IP.
+  ApiViewerRequestFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub "${StageName}-api-viewer-request"
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Drops the client X-Forwarded-For so the viewer IP CloudFront adds is the only entry
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          delete event.request.headers['x-forwarded-for'];
+          return event.request;
+        }
+
   ApiDistribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -1071,6 +1086,9 @@ Resources:
           CachePolicyId: !Ref ApiCachePolicy
           OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
           ResponseHeadersPolicyId: !Ref ApiResponseHeadersPolicy
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt ApiViewerRequestFunction.FunctionARN
         CacheBehaviors:
           - PathPattern: /v1/chat/*
             TargetOriginId: api-function
@@ -1081,6 +1099,9 @@ Resources:
             CachePolicyId: !Ref ApiCachePolicy
             OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
             ResponseHeadersPolicyId: !Ref ApiResponseHeadersPolicy
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: !GetAtt ApiViewerRequestFunction.FunctionARN
 
   ApiDnsRecord:
     Type: AWS::Route53::RecordSet
