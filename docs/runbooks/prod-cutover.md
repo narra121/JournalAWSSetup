@@ -151,7 +151,7 @@ Order: dev first, then prod, both with `node scripts/deploy.mjs --stage <stage> 
    - POST and PUT with a JSON body and no `x-amz-content-sha256` through CloudFront: web app (sign in, create and edit a trade), an API-key `POST /v1/ingest/...` fill, `PUT` of a settings route.
    - Chat streams (`POST /v1/chat/...`) token by token; Stop mid-answer, then check the message and the quota.
    - `REPORT` lines in `/aws/lambda/<StageName>-api`: `Max Memory Used`, `Init Duration`; `Throttles` metric 0.
-   - The viewer IP the app sees (`x-forwarded-for` second from last) is the client address, not a CloudFront one (admin-login rate-limit key `admin-login:<ip>`).
+   - The viewer IP the app sees is the client address even when the client sends its own `X-Forwarded-For`: send a wrong password to `/v1/admin/login` with `X-Forwarded-For: 198.51.100.23` and scan `AuthRateLimit-<StageName>` for `admin-login:`; the key must be your own IP (`ApiViewerRequestFunction` drops the client's header).
 4. Alarms: `ApiCloudFront5xx`, `StripeWebhookFailed`, `GeminiErrors`, `AdminLoginFailed` exist and the metric filters are on the new log group
    (`aws logs describe-metric-filters --log-group-name /aws/lambda/<StageName>-api`).
 
