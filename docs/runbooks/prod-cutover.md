@@ -134,11 +134,11 @@ Why: a Web Function bills its memory while an environment runs, idle time includ
 inside the always-free tier (1M requests, 400,000 GB-s a month). Same hostnames, same distribution; the origin changes from the Web Function endpoint (OAC,
 SigV4) to the function URL (`AuthType: NONE`, secret `x-origin-verify` header added by CloudFront, checked in `src/app/http/origin.ts`; see ARCHITECTURE section 1).
 
-**Gate before prod (both are about concurrency):** the account limit is 10 concurrent executions (shared with the Event Function) and one dashboard load sends
-about 11 requests at once, each held on its own instance. Do not cut prod over until either
-1. the Service Quotas increase to 1000 is granted (`aws service-quotas get-service-quota --service-code lambda --quota-code L-B99A9384` shows `Value: 1000`;
-   request `0e5fb7304d9e476eb2aead59d351c2e8BTx0Swfa`, check with `aws service-quotas get-requested-service-quota-change --request-id <id>`), or
-2. a dashboard-load test on dev (11 parallel authenticated requests, repeated after 15 idle minutes so the instances are cold) shows no `429` and `Throttles` = 0.
+Done on dev and prod on 2026-12-09; the steps below are kept for rollback D and for a new stage.
+
+**Concurrency gate:** one dashboard load sends about 11 requests at once, each held on its own instance, so the account limit must be well above 10
+(`aws service-quotas get-service-quota --service-code lambda --quota-code L-B99A9384`; raised from 10 to 1000 on 2026-12-09 by request
+`0e5fb7304d9e476eb2aead59d351c2e8BTx0Swfa`). Check it before moving any other stage or account to a regular function.
 
 Order: dev first, then prod, both with `node scripts/deploy.mjs --stage <stage> --dry-run` before the real run.
 

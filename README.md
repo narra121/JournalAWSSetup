@@ -78,7 +78,7 @@ Unknown routes answer `404 ROUTE_NOT_FOUND`. Chat streams report a failure after
 
 Responses AWS generates itself cannot carry this body: they are HTML or plain text. CloudFront Functions do not run on
 origin 4xx/5xx, and a CloudFront custom error response would also replace the app's own JSON for the same status. This covers
-the Lambda throttle `429` (not the app's body; a regular function serves one request per instance and the account concurrency limit is 10 until the Service Quotas increase is granted) and CloudFront's own pages (`405` for TRACE and `414` for URLs over 8 KB were measured; `502`/`504` for an
+the Lambda throttle `429` (not the app's body; a regular function serves one request per instance and the account concurrency limit is 1000) and CloudFront's own pages (`405` for TRACE and `414` for URLs over 8 KB were measured; `502`/`504` for an
 unreachable or too slow origin could not be reproduced). `ApiResponseHeadersPolicy` in `template.yaml` (managed security headers
 plus CORS, `OriginOverride: false`) is on both cache behaviors so responses that come back from the function URL keep
 CORS headers; the pages CloudFront produces without asking the origin carry none (measured on the 405 and 414), so a browser
