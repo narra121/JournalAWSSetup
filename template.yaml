@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: TradeQut backend (Cognito + Lambda Web Function behind CloudFront + Event Function + DynamoDB + S3)
+Description: TradeQut backend (Cognito + API Lambda function behind CloudFront + Event Function + DynamoDB + S3)
 
 Parameters:
   StageName:
@@ -105,13 +105,13 @@ Parameters:
     Description: Google OAuth Client Secret (SSM Secure references not supported for Cognito IdP).
   CodeBucket:
     Type: String
-    Description: Versioned artifacts bucket (stack tradequt-artifacts) holding the Web and Event Function zips.
-  WebCodeKey:
+    Description: Versioned artifacts bucket (stack tradequt-artifacts) holding the API and Event Function zips.
+  ApiCodeKey:
     Type: String
-    Description: S3 key of the Web Function zip (web/<stage>/<sha256>.zip).
-  WebCodeVersion:
+    Description: S3 key of the API Function zip (api/<stage>/<sha256>.zip).
+  ApiCodeVersion:
     Type: String
-    Description: S3 object version of the Web Function zip.
+    Description: S3 object version of the API Function zip.
   EventsCodeKey:
     Type: String
     Description: S3 key of the Event Function zip.
@@ -797,24 +797,13 @@ Resources:
 
 
   # ========================================================================
-  # Web Function (all HTTP routes) behind CloudFront + OAC
+  # API Function (all HTTP routes) behind CloudFront
   # ========================================================================
-
-  ApiWebFunction:
-    Type: AWS::Lambda::WebFunction
-    Properties:
-      FunctionName: !Sub "${StageName}-api"
 
   ApiLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub "/aws/lambda/web/${StageName}-api"
-      RetentionInDays: !Ref LogRetentionDays
-
-  ApiLocalLogGroup:
-    Type: AWS::Logs::LogGroup
-    Properties:
-      LogGroupName: !Sub "/aws/lambda/web/${StageName}-api.local"
+      LogGroupName: !Sub "/aws/lambda/${StageName}-api"
       RetentionInDays: !Ref LogRetentionDays
 
   ApiFunctionRole:
@@ -837,9 +826,7 @@ Resources:
                 Action:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
-                Resource:
-                  - !GetAtt ApiLogGroup.Arn
-                  - !GetAtt ApiLocalLogGroup.Arn
+                Resource: !GetAtt ApiLogGroup.Arn
               - Sid: Tables
                 Effect: Allow
                 Action:
@@ -923,31 +910,35 @@ Resources:
                   - cognito-idp:AdminUserGlobalSignOut
                 Resource: !GetAtt UserPool.Arn
 
-  ApiRevision:
-    Type: AWS::Lambda::WebFunctionRevision
-    DeletionPolicy: Delete
-    UpdateReplacePolicy: Retain
-    DependsOn:
-      - ApiLogGroup
-      - ApiLocalLogGroup
+  ApiFunction:
+    Type: AWS::Serverless::Function
     Properties:
-      FunctionName: !Ref ApiWebFunction
-      Description: !Ref WebCodeKey
-      BuildConfig:
-        CodeConfig:
-          S3Object:
-            Bucket: !Ref CodeBucket
-            Key: !Ref WebCodeKey
-            VersionId: !Ref WebCodeVersion
-        RuntimeConfig:
-          Runtime: nodejs24.x
-      ServiceConfig:
-        ExecutionRoleArn: !GetAtt ApiFunctionRole.Arn
-        # Just under ApiDistribution's OriginReadTimeout (60): CloudFront answers 504 at 60 s, so work that runs longer is billed and lost.
-        # Paid AI flows keep their own deadline below this: GEMINI_REQUEST_TIMEOUT_MS, DEFAULT_DEADLINE_MS in src/features/ai/gemini.ts.
-        TimeoutSeconds: 58
-        MaxConcurrencyPerEnvironment: 64
-        EnvironmentVariables:
+      FunctionName: !Sub "${StageName}-api"
+      CodeUri:
+        Bucket: !Ref CodeBucket
+        Key: !Ref ApiCodeKey
+        Version: !Ref ApiCodeVersion
+      Handler: index.handler
+      Runtime: nodejs24.x
+      Architectures:
+        - arm64
+      # 512 MB: the app is I/O-bound (DynamoDB, S3, AI providers), so it holds one instance for the whole request and GB-s grow with memory.
+      # An AI call that runs its full 50 s costs 25 GB-s; the 400,000 GB-s free tier covers 16,000 of them a month.
+      MemorySize: 512
+      # Just under ApiDistribution's OriginReadTimeout (60): CloudFront answers 504 at 60 s, so work that runs longer is billed and lost.
+      # Paid AI flows keep their own deadline below this: GEMINI_REQUEST_TIMEOUT_MS, DEFAULT_DEADLINE_MS in src/features/ai/gemini.ts.
+      Timeout: 58
+      Role: !GetAtt ApiFunctionRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref ApiLogGroup
+      # NONE: CloudFront's OAC cannot sign POST/PUT bodies it did not hash, and the clients cannot be changed to send x-amz-content-sha256.
+      # Only CloudFront knows ORIGIN_VERIFY, which `ApiDistribution` adds to every origin request (src/app/http/origin.ts checks it).
+      # RESPONSE_STREAM: `/v1/chat` answers with server-sent events.
+      FunctionUrlConfig:
+        AuthType: NONE
+        InvokeMode: RESPONSE_STREAM
+      Environment:
+        Variables:
           TRADES_TABLE: !Ref TradesTable
           DAILY_STATS_TABLE: !Ref DailyStatsTable
           RATE_LIMIT_TABLE: !Ref AuthRateLimitTable
@@ -981,36 +972,7 @@ Resources:
           AD_CONFIG_PARAM: !Ref AdConfigParamName
           FROM_EMAIL: !Sub "TradeQut <noreply@${AppDomain}>"
           APP_URL: !Sub "https://${AppHost}"
-        TelemetryConfig:
-          LoggingConfig:
-            ApplicationLogLevel: INFO
-            SystemLogLevel: WARN
-
-  ApiEndpoint:
-    Type: AWS::Lambda::WebFunctionEndpoint
-    Properties:
-      FunctionName: !Ref ApiWebFunction
-      EndpointName: live
-      EndpointType: HomeRegion
-      AuthType: IamAuth
-      RevisionWeights:
-        - RevisionId: !GetAtt ApiRevision.RevisionId
-          Weight: 100
-      ThrottleConfig:
-        RateLimit: !If [IsProd, 300, 100]
-      ScalingConfig:
-        # Lower caps throttle one dashboard load (about 11 requests at once) with 429 Platform.EndpointMaxEnvThrottle while
-        # environments start. Environments scale to zero, so the cap costs nothing idle; RateLimit bounds abuse.
-        MaxEnvironments: 10
-
-  ApiOAC:
-    Type: AWS::CloudFront::OriginAccessControl
-    Properties:
-      OriginAccessControlConfig:
-        Name: !Sub "${StageName}-api"
-        OriginAccessControlOriginType: lambda
-        SigningBehavior: always-amz-auth
-        SigningProtocol: sigv4
+          ORIGIN_VERIFY: !Select [2, !Split ["/", !Ref "AWS::StackId"]]
 
   ApiCachePolicy:
     Type: AWS::CloudFront::CachePolicy
@@ -1034,7 +996,7 @@ Resources:
             CookieBehavior: none
 
   # CORS on top of the managed SecurityHeadersPolicy. OriginOverride false keeps the app's own CORS headers on its responses
-  # and fills them in on responses AWS generates (Web Function throttle 429, CloudFront 4xx/5xx), so a browser sees the
+  # and fills them in on responses AWS generates (Lambda throttle 429, CloudFront 4xx/5xx), so a browser sees the
   # HTTP status instead of a network failure.
   ApiResponseHeadersPolicy:
     Type: AWS::CloudFront::ResponseHeadersPolicy
@@ -1086,9 +1048,11 @@ Resources:
           SslSupportMethod: sni-only
           MinimumProtocolVersion: TLSv1.2_2021
         Origins:
-          - Id: web-function
-            DomainName: !GetAtt ApiEndpoint.DomainName
-            OriginAccessControlId: !GetAtt ApiOAC.Id
+          - Id: api-function
+            DomainName: !Select [2, !Split ["/", !GetAtt ApiFunctionUrl.FunctionUrl]]
+            OriginCustomHeaders:
+              - HeaderName: x-origin-verify
+                HeaderValue: !Select [2, !Split ["/", !Ref "AWS::StackId"]]
             CustomOriginConfig:
               OriginProtocolPolicy: https-only
               OriginSSLProtocols:
@@ -1096,7 +1060,7 @@ Resources:
               OriginReadTimeout: 60
               OriginKeepaliveTimeout: 5
         DefaultCacheBehavior:
-          TargetOriginId: web-function
+          TargetOriginId: api-function
           ViewerProtocolPolicy: https-only
           AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
           CachedMethods: [GET, HEAD]
@@ -1106,7 +1070,7 @@ Resources:
           ResponseHeadersPolicyId: !Ref ApiResponseHeadersPolicy
         CacheBehaviors:
           - PathPattern: /v1/chat/*
-            TargetOriginId: web-function
+            TargetOriginId: api-function
             ViewerProtocolPolicy: https-only
             AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
             CachedMethods: [GET, HEAD]
@@ -1114,23 +1078,6 @@ Resources:
             CachePolicyId: !Ref ApiCachePolicy
             OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
             ResponseHeadersPolicyId: !Ref ApiResponseHeadersPolicy
-
-  ApiResourcePolicy:
-    Type: AWS::Lambda::ResourcePolicy
-    Properties:
-      ResourceArn: !GetAtt ApiWebFunction.FunctionArn
-      PolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Sid: AllowCloudFrontInvoke
-            Effect: Allow
-            Principal:
-              Service: cloudfront.amazonaws.com
-            Action: lambda:InvokeWebFunctionEndpoint
-            Resource: !GetAtt ApiEndpoint.EndpointArn
-            Condition:
-              ArnLike:
-                aws:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${ApiDistribution}"
 
   ApiDnsRecord:
     Type: AWS::Route53::RecordSet
@@ -1523,8 +1470,8 @@ Resources:
       AlarmActions:
         - !Ref AlarmTopic
 
-  # Plain-text terms, not a JSON pattern: Lambda wraps each app log line as a string in the event's `message`, so `$.msg` never matches
-  # (verified with `aws logs test-metric-filter` on dev events). Messages are logged by src/handlers/admin-login/app.ts.
+  # Plain-text terms, not a JSON pattern: Lambda's text log format puts a tab-separated `<time> <request id> <level>` prefix before each app log line, so `$.msg` never matches
+  # (verified with `aws logs test-metric-filter` on lines in that format). Messages are logged by src/handlers/admin-login/app.ts.
   AdminLoginFailedFilter:
     Type: AWS::Logs::MetricFilter
     Properties:
@@ -1788,12 +1735,10 @@ Outputs:
     Value: !Ref ApiDistribution
   ApiDistributionDomain:
     Value: !GetAtt ApiDistribution.DomainName
-  ApiWebFunctionName:
-    Value: !Ref ApiWebFunction
-  ApiEndpointDomain:
-    Value: !GetAtt ApiEndpoint.DomainName
-  ApiRevisionId:
-    Value: !GetAtt ApiRevision.RevisionId
+  ApiFunctionName:
+    Value: !Ref ApiFunction
+  ApiFunctionUrl:
+    Value: !GetAtt ApiFunctionUrl.FunctionUrl
   EventFunctionName:
     Value: !Ref EventFunction
   AlarmTopicArn:

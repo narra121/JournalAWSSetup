@@ -6,7 +6,7 @@ import type { AppEnv } from '../types';
 export function requestLog(): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const started = Date.now();
-    const requestId = c.req.header('lambda-web-request-id') || randomUUID();
+    const requestId = (c.env as any)?.context?.awsRequestId || randomUUID();
     c.set('requestId', requestId);
     await next();
     c.res.headers.set('x-request-id', requestId);

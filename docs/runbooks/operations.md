@@ -10,12 +10,12 @@ profile `personal`. In this file `<StageName>` is `tradequt-dev` or `tradequt-pr
 |---|---|
 | Run locally (same app as prod) | `bun run dev` → http://127.0.0.1:3001/v1/… (needs AWS credentials and the env vars of `.env.example`; see below) |
 | Test, typecheck, lint | `bun run test`, `bunx tsc --noEmit`, `sam validate --lint` (run from a `C:/...` path, upper-case drive letter) |
-| Build bundles | `bun run build` → `dist/web.zip`, `dist/events.zip` (deterministic: same input, same sha256) |
+| Build bundles | `bun run build` → `dist/api.zip`, `dist/events.zip` (deterministic: same input, same sha256) |
 | Deploy dev | `node scripts/deploy.mjs --stage dev` (checks, build, upload, change set, guard, backup, execute, smoke) |
 | Change set only | `node scripts/deploy.mjs --stage dev --dry-run` |
 | Change a stack parameter | add `--param Key=Value` (repeatable); the final parameter table is printed before the change set |
 | Contract check | `node scripts/contract-test.mjs --record before.json` then `--compare before.json` |
-| Logs | `aws logs tail /aws/lambda/web/<StageName>-api --follow` (`bun run logs:dev`, `logs:prod`; the access log is one JSON line per request) |
+| Logs | `aws logs tail /aws/lambda/<StageName>-api --follow` (`bun run logs:dev`, `logs:prod`; the access log is one JSON line per request after Lambda's tab-separated `<time> <request id> <level>` prefix; `REPORT` lines give duration and max memory) |
 | Event Function logs | `aws logs tail /aws/lambda/<StageName>-events --follow` |
 
 Local env: `TRADES_TABLE`, `ACCOUNTS_TABLE`, `GOALS_TABLE`, `RULES_TABLE`, `DAILY_STATS_TABLE`, `USER_PREFERENCES_TABLE`,
@@ -31,7 +31,7 @@ outputs and `aws dynamodb list-tables` show them. The sample table names in `.en
   `<R>\build\backups\<stage>-<ts>\` (`<R>` = `TRADEQUT_RESEARCH`, default `C:\Users\narpra1\Work\Personal\TradeQut-Research`).
 - Before executing it takes on-demand backups of all 11 tables and snapshots of the stack, template, user pool, client and
   DNS record, plus `REVERT.md` (`--skip-backup` turns this off). A prod deploy needs `--confirm-prod`.
-- A web code change creates a new Web Function revision and moves the `live` endpoint to it; the previous revision is kept.
+- A code change updates `ApiFunction` in place (`$LATEST`, no revisions). The zips are kept by content hash under `api/<stage>/` in the artifacts bucket; to go back, `aws lambda update-function-code --function-name <StageName>-api --s3-bucket <CodeBucketName> --s3-key api/<stage>/<previous sha256>.zip --s3-object-version <version id>` (the previous key and version are in the previous run's `parameters.json` under `<R>uildackups\`).
 
 ## Backup and restore
 
@@ -48,14 +48,16 @@ outputs and `aws dynamodb list-tables` show them. The sample table names in `.en
 |---|---|---|
 | `EventFunctionErrors-<StageName>` | Event Function errored in the last 5 min | its log group; stream records retry 2 times then go to `stats-dlq-<StageName>` |
 | `StatsDlqVisible-<StageName>` | a stream batch failed permanently | read the DLQ message, fix, redrive or let the 6-hourly rebuild correct the stats |
-| `ApiCloudFront5xx-<StageName>` | > 5 % 5xx for 5 min | web log group, then `aws lambda-web get-web-function-endpoint` state |
+| `ApiCloudFront5xx-<StageName>` | > 5 % 5xx for 5 min | API log group, then the `Errors` and `Throttles` metrics of `<StageName>-api` (`aws cloudwatch get-metric-statistics --namespace AWS/Lambda --dimensions Name=FunctionName,Value=<StageName>-api ...`); `Throttles` > 0 means the account concurrency limit was hit |
 | `StripeWebhookFailed-<StageName>` | log line `stripe_webhook_failed` | Stripe dashboard → webhooks → failed deliveries are retried automatically; fix and resend |
-| `GeminiErrors-<StageName>` | ≥ 5 log lines containing `gemini_error` in 5 min | No file in `src/` writes `gemini_error` (AI failures log `ai_unavailable`), so this alarm cannot fire today. For AI failures search the web log group for `ai_unavailable`; check the provider status, quota and the key in SSM |
-| `AdminLoginFailed-<StageName>` | ≥ 10 `Admin login failed: wrong password` or `Admin login blocked: global attempt limit reached` in 5 min | web log group for the source IPs (`admin-login:<ip>` rows in the RateLimit table); the global bucket `admin-login:global` (50/hour) locks the real admin out for the rest of the hour while it is hit |
+| `GeminiErrors-<StageName>` | ≥ 5 log lines containing `gemini_error` in 5 min | No file in `src/` writes `gemini_error` (AI failures log `ai_unavailable`), so this alarm cannot fire today. For AI failures search the API log group for `ai_unavailable`; check the provider status, quota and the key in SSM |
+| `AdminLoginFailed-<StageName>` | ≥ 10 `Admin login failed: wrong password` or `Admin login blocked: global attempt limit reached` in 5 min | API log group for the source IPs (`admin-login:<ip>` rows in the RateLimit table); the global bucket `admin-login:global` (50/hour) locks the real admin out for the rest of the hour while it is hit |
 
 ## Incidents
 
-- **Everything returns 5xx after a deploy:** rollback A in [prod-cutover.md](prod-cutover.md) (re-weight the endpoint to the previous revision, same commands for dev), then investigate.
+- **Everything returns 5xx after a deploy:** rollback A in [prod-cutover.md](prod-cutover.md) (`update-function-code` with the previous zip, same commands for dev), then investigate.
+- **429 or HTML 429 from the API:** Lambda throttled because the account concurrency limit (10 until the Service Quotas request for 1000 is granted: `aws service-quotas get-service-quota --service-code lambda --quota-code L-B99A9384`) is used up; one dashboard load fires about 11 requests at once and each long AI call holds an instance for up to 58 s. Check `Throttles` and `ConcurrentExecutions` of `<StageName>-api`; there is no reserved concurrency to raise (the account minimum of 10 unreserved leaves none).
+- **After an AWS account suspension:** reactivation leaves the DynamoDB stream event source mappings of the Event Function `Disabled` (state reason "This account is suspended"; seen 2026-12-09), so the stats are not updated. List them with `aws lambda list-event-source-mappings --function-name <StageName>-events` and run `aws lambda update-event-source-mapping --uuid <uuid> --enabled` for each `tradequt-<stage>-events` mapping (Trades stream and UserPreferences stream), then check the state is `Enabled`.
 - **Stripe webhook failing:** check that the SSM parameter `/tradequt/<stage>/stripeWebhookSecret` (template parameter `StripeWebhookSecretParamName`, read through `STRIPE_WEBHOOK_SECRET_PARAM`) equals the endpoint's signing secret;
   Stripe resends for 3 days. Events are ordered by Stripe's event time, so late
   retries cannot overwrite newer state.
@@ -74,9 +76,8 @@ outputs and `aws dynamodb list-tables` show them. The sample table names in `.en
   Check: `GET /v1/stats?accountId=ALL&startDate=…&endDate=…` returns a numeric `avgR` and `rCount` > 0 for a user whose trades have stops.
 - **E-mails not arriving:** the From domain (`AppDomain` parameter) must be a verified SES identity (the account has SES production access); failures are logged as
   `lifecycle_email_failed` / `payment_failed_email_error`.
-- **Abuse or traffic spike:** the endpoint caps requests (`ThrottleConfig` `RateLimit` 100/s dev, 300/s prod) and environments (`MaxEnvironments`); raise in
-  `ApiEndpoint` in the template. Each signed-in user is also held to 600 requests per 60 s (`user:<sub>` items in the RateLimit table, answer
-  429 `RATE_LIMITED`; `src/app/http/rate-limit.ts`), so one account cannot use the whole endpoint budget. There is no WAF web ACL on purpose: it bills a fixed monthly fee with no free tier, and the stack uses only services that stay free until their free-tier limits are passed.
+- **Abuse or traffic spike:** a function URL has no request-rate cap of its own; Lambda throttles at the account concurrency limit (see the 429 entry above). Each signed-in user is also held to 600 requests per 60 s (`user:<sub>` items in the RateLimit table, answer
+  429 `RATE_LIMITED`; `src/app/http/rate-limit.ts`), so one account cannot use the whole concurrency budget. There is no WAF web ACL on purpose: it bills a fixed monthly fee with no free tier, and the stack uses only services that stay free until their free-tier limits are passed.
 
 ## Secrets and keys
 
@@ -90,7 +91,6 @@ outputs and `aws dynamodb list-tables` show them. The sample table names in `.en
 
 ## Cost drivers
 
-Route 53 hosted zones, CloudFront, DynamoDB on-demand with point-in-time recovery, CloudWatch logs (`LogRetentionDays`), Web
-Function compute while an environment exists, and AI provider calls (limited per user per month by the quotas in
-`src/app/billing/entitlements.ts`). Web Function scaling: `MaxConcurrencyPerEnvironment` and `MaxEnvironments` in
-`ApiRevision` / `ApiEndpoint` of `template.yaml`.
+Route 53 hosted zones, CloudFront, DynamoDB on-demand with point-in-time recovery, CloudWatch logs (`LogRetentionDays`), and AI provider calls (limited per user per month by the quotas in
+`src/app/billing/entitlements.ts`). The API function is a regular Lambda function billed per request and GB-s only (always-free tier: 1M requests and
+400,000 GB-s a month; `ApiFunction` is arm64 and 512 MB, so an idle stack costs nothing and a 50 s AI call costs 25 GB-s). The stack must stay on free-tier services: no API Gateway, no provisioned concurrency, no WAF.

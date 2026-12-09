@@ -1,7 +1,7 @@
 // Argument handling for scripts/deploy.mjs (pure functions, unit-tested in src/test/deploy-args.test.ts).
 
 /** Parameters the script computes itself; an operator cannot override them. */
-export const MANAGED_PARAMS = new Set(['CodeBucket', 'WebCodeKey', 'WebCodeVersion', 'EventsCodeKey', 'EventsCodeVersion']);
+export const MANAGED_PARAMS = new Set(['CodeBucket', 'ApiCodeKey', 'ApiCodeVersion', 'EventsCodeKey', 'EventsCodeVersion']);
 
 /**
  * Parses `--stage dev|prod`, boolean flags and repeatable `--param Key=Value`.
