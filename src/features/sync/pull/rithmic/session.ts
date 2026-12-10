@@ -184,14 +184,15 @@ export class RithmicSession {
   /**
    * Sends one request and reads until `end` arrives. A `reply` message with `rq_handler_rp_code` is a row; one with `rp_code` ends the answer
    * (it may carry the last row too). Messages of `rowTemplate` (the order-history summary streams notifications) are rows as well.
+   * A `reply` message that `accept` turns down is skipped.
    */
-  async request(templateId: number, fields: Record<string, unknown>, reply: number, rowTemplate?: number): Promise<{ rows: Row[]; end: Row }> {
+  async request(templateId: number, fields: Record<string, unknown>, reply: number, rowTemplate?: number, accept?: (row: Row) => boolean): Promise<{ rows: Row[]; end: Row }> {
     this.send(templateId, fields);
     const rows: Row[] = [];
     for (;;) {
       const row = await this.next();
       if (rowTemplate !== undefined && row.template_id === rowTemplate) rows.push(row);
-      if (row.template_id !== reply) continue;
+      if (row.template_id !== reply || (accept && !accept(row))) continue;
       if (row.rq_handler_rp_code.length) rows.push(row);
       if (row.rp_code.length) return { rows, end: row };
     }
@@ -227,7 +228,9 @@ export class RithmicSession {
       try {
         this.loggedIn = false;
         this.send(TEMPLATE.LOGOUT);
-        await this.next(LOGOUT_MS);
+        const until = Date.now() + LOGOUT_MS;
+        // Unread frames (a duplicate reference-data answer) can still be queued ahead of the logout reply.
+        while ((await this.next(Math.max(1, until - Date.now()))).template_id !== TEMPLATE.LOGOUT_REPLY);
       } catch {
         // Closing anyway.
       }

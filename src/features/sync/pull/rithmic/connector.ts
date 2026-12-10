@@ -80,9 +80,11 @@ async function referenceData(s: RithmicSession, fills: Iterable<Row>, deps: Pull
   const out = new Map<string, ContractInfo>();
   for (const [key, { symbol, exchange }] of wanted) {
     if ((deps.msLeft?.() ?? Infinity) < MIN_MS_LEFT) break;
+    // Rithmic answers each 14 with two identical 15s, so the next lookup first meets the previous contract's duplicate.
+    const forThis = (r: Row) => (!r.symbol || r.symbol === symbol) && (!r.exchange || !exchange || r.exchange === exchange);
     let end: Row;
     try {
-      ({ end } = await s.request(TEMPLATE.REFERENCE_DATA, { symbol, ...(exchange ? { exchange } : {}) }, TEMPLATE.REFERENCE_DATA_REPLY));
+      ({ end } = await s.request(TEMPLATE.REFERENCE_DATA, { symbol, ...(exchange ? { exchange } : {}) }, TEMPLATE.REFERENCE_DATA_REPLY, undefined, forThis));
     } catch (err) {
       if (!(err instanceof TransientError)) throw err;
       makeLogger().warn('rithmic-reference-data-failed', { symbol, exchange, error: err.message });

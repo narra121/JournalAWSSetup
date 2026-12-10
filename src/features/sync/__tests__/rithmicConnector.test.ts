@@ -110,6 +110,16 @@ describe('reference data', () => {
     ]);
   });
 
+  it("prices each contract with its own answer although Rithmic sends every answer twice", async () => {
+    fake.reference = { MESZ6: future('MES', 5), MGCZ6: future('MGC', 10) };
+    fake.fills = [fill(1, { symbol: 'MESZ6' }), fill(2, { symbol: 'MGCZ6', exchange: 'COMEX' })];
+    const res = await poll();
+    expect(res.items.map((i) => [i.symbol, i.contractMultiplier])).toEqual([
+      ['MES 12-26', 5],
+      ['MGC 12-26', 10],
+    ]);
+  });
+
   it('uses the point value Rithmic sends over the built-in table', async () => {
     fake.reference = { ESZ6: future('ES', 49) };
     fake.fills = [fill(1)];

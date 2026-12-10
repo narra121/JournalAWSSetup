@@ -117,8 +117,11 @@ export async function startFakeRithmic(init: Partial<Pick<FakeRithmic, 'systems'
         for (const f of rows) send(TEMPLATE.FILL_HISTORY_REPLY, fillRow(f));
         send(TEMPLATE.FILL_HISTORY_REPLY, { rp_code: [rows.length ? '0' : '7'] });
       } else if (t === TEMPLATE.REFERENCE_DATA) {
+        // Rithmic Test answers every 14 with two identical 15s, the "no data" one included.
         const c = fake.reference[req.symbol];
-        send(TEMPLATE.REFERENCE_DATA_REPLY, c ? { rp_code: ['0'], symbol: req.symbol, exchange: req.exchange, ...c } : { rp_code: ['7', 'no data'] });
+        const answer = { symbol: req.symbol, exchange: req.exchange, ...(c ? { rp_code: ['0'], ...c } : { rp_code: ['7', 'no data'] }) };
+        send(TEMPLATE.REFERENCE_DATA_REPLY, answer);
+        send(TEMPLATE.REFERENCE_DATA_REPLY, answer);
       } else if (t === TEMPLATE.ORDER_DATES) {
         send(TEMPLATE.ORDER_DATES_REPLY, { rq_handler_rp_code: ['0'], date: Object.keys(fake.orderDays) });
         send(TEMPLATE.ORDER_DATES_REPLY, { rp_code: ['0'] });
