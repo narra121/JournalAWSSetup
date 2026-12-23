@@ -18,6 +18,7 @@ const s3 = new S3Client({});
  * treats a trade removed from a missing account as part of a purge and does not rebuild its day or flag the user.
  */
 function sortKeyTables() {
+  const sync = process.env.INGEST_TABLE ? [{ name: 'ingest', table: process.env.INGEST_TABLE, sortKey: 'key' }] : [];
   return [
     { name: 'accounts', table: process.env.ACCOUNTS_TABLE!, sortKey: 'accountId' },
     { name: 'trades', table: process.env.TRADES_TABLE!, sortKey: 'tradeId' },
@@ -26,6 +27,7 @@ function sortKeyTables() {
     { name: 'stats', table: process.env.DAILY_STATS_TABLE!, sortKey: 'sk' },
     { name: 'aiData', table: process.env.AI_DATA_TABLE!, sortKey: 'sk' },
     { name: 'usage', table: process.env.USAGE_TABLE!, sortKey: 'sk' },
+    ...sync,
   ];
 }
 
@@ -55,6 +57,27 @@ async function queryAll(table: string, userId: string, projection?: string): Pro
     lastKey = res.LastEvaluatedKey;
   } while (lastKey);
   return items;
+}
+
+/** API keys are keyed by hash; the user's are found through `user-keys-gsi`. */
+async function queryApiKeys(table: string, userId: string): Promise<Record<string, any>[]> {
+  const keys: Record<string, any>[] = [];
+  let lastKey: Record<string, any> | undefined;
+  do {
+    const res = await ddb.send(
+      new QueryCommand({
+        TableName: table,
+        IndexName: 'user-keys-gsi',
+        KeyConditionExpression: 'userId = :u',
+        ExpressionAttributeValues: { ':u': userId },
+        ProjectionExpression: 'keyHash',
+        ExclusiveStartKey: lastKey,
+      }),
+    );
+    keys.push(...(res.Items ?? []).map((i) => ({ keyHash: i.keyHash })));
+    lastKey = res.LastEvaluatedKey;
+  } while (lastKey);
+  return keys;
 }
 
 async function listKeys(bucket: string, prefix: string): Promise<string[]> {
@@ -180,6 +203,11 @@ export async function purgeUser(userId: string, log?: Logger, claims?: Record<st
     const keys = await queryAll(table, userId, `userId,${sortKey}`);
     await batchWriteDeleteAll({ ddb, tableName: table, keys, log });
     deleted[name] = keys.length;
+  }
+  if (process.env.API_KEYS_TABLE) {
+    const keys = await queryApiKeys(process.env.API_KEYS_TABLE, userId);
+    await batchWriteDeleteAll({ ddb, tableName: process.env.API_KEYS_TABLE, keys, log });
+    deleted.apiKeys = keys.length;
   }
   // The flag update-stats may have set for this user before it saw the accounts gone.
   await ddb.send(new DeleteCommand({ TableName: process.env.DAILY_STATS_TABLE!, Key: { userId: STATS_DIRTY_PK, sk: userId } }));

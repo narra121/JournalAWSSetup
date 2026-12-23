@@ -43,6 +43,8 @@ export type AppEnv = {
     requestId: string;
     /** Verified Cognito token claims, stringified like the API Gateway JWT authorizer (additive). */
     claims?: Record<string, string>;
+    /** Id of the API key that authenticated the request (`requireApiKey`); absent on signed-in routes (additive). */
+    apiKeyId?: string;
     /** Caller's Subscriptions-table item (undefined = no record); set by `withEntitlements`. */
     subscription?: Record<string, any>;
   };

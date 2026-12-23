@@ -11,7 +11,7 @@ export const USER_WINDOW_SECONDS = 60;
 export const userRateLimitKey = (userId: string): string => `user:${userId}`.trim().toLowerCase();
 
 /**
- * Per-user request ceiling so one account cannot use up the endpoint-wide throttle (template.yaml `ThrottleConfig`).
+ * Per-user request ceiling so one account cannot use up the API function's concurrency (the account limit is shared).
  * Counts in the RateLimit table under `user:<sub>`; answers the shared 429 `RATE_LIMITED` envelope. Needs `requireUser` first.
  * A failing table lets the request through: the limiter must not take the API down.
  */

@@ -103,7 +103,7 @@ export type FetchLike = typeof fetch;
 export const RETRYABLE = new Set([404, 429, 500, 502, 503, 504]);
 /** After a failed first model, the fallback is only tried when at least this much of the deadline is left. */
 export const MIN_FALLBACK_MS = 10_000;
-/** Overall deadline of a call that sets no `timeoutMs`: below CloudFront's 60 s origin timeout and the Web Function's 58 s (template.yaml `TimeoutSeconds`). */
+/** Overall deadline of a call that sets no `timeoutMs`: below CloudFront's 60 s origin timeout and the API function's 58 s (template.yaml `Timeout` of `ApiFunction`). */
 export const DEFAULT_DEADLINE_MS = 50_000;
 
 export const shouldFallThrough = (status: number, body: string) => status === 0 || RETRYABLE.has(status) || isUnsupportedField(status, body);

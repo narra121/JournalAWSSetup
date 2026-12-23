@@ -34,7 +34,7 @@ describe('parseDeployArgs', () => {
   });
 
   it('refuses to override the parameters the script computes', () => {
-    for (const key of ['CodeBucket', 'WebCodeKey', 'WebCodeVersion', 'EventsCodeKey', 'EventsCodeVersion']) {
+    for (const key of ['CodeBucket', 'ApiCodeKey', 'ApiCodeVersion', 'EventsCodeKey', 'EventsCodeVersion']) {
       expect(() => parseDeployArgs(['--stage', 'dev', '--param', `${key}=x`])).toThrow(/cannot be overridden/);
     }
   });

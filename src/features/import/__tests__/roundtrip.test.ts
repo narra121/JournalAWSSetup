@@ -133,3 +133,35 @@ describe('buildEpisodes', () => {
   });
 });
 
+
+describe('buildEpisodes fill ids', () => {
+  const fut = (p: Partial<Fill> & Pick<Fill, 'side' | 'quantity' | 'price' | 'time' | 'tradeId'>): Fill => ({ symbol: 'NIFTY26DECFUT', assetClass: 'futures', ...p });
+
+  it('lists the fills of each episode', () => {
+    const r = buildEpisodes([
+      fut({ tradeId: 'a', side: 'BUY', quantity: 10, price: 100, time: '2026-12-01T04:00:00.000Z' }),
+      fut({ tradeId: 'b', side: 'SELL', quantity: 10, price: 101, time: '2026-12-01T05:00:00.000Z' }),
+    ]);
+    expect(r.episodes[0].fillIds).toEqual(['a', 'b']);
+    expect(r.openFillIds).toEqual([]);
+  });
+
+  it('a fill that reverses the position is in both episodes and its remainder stays open', () => {
+    const r = buildEpisodes([
+      fut({ tradeId: 'a', side: 'BUY', quantity: 10, price: 100, time: '2026-12-01T04:00:00.000Z' }),
+      fut({ tradeId: 'x', side: 'SELL', quantity: 15, price: 101, time: '2026-12-01T05:00:00.000Z' }),
+    ]);
+    expect(r.episodes).toHaveLength(1);
+    expect(r.episodes[0].fillIds).toEqual(['a', 'x']);
+    expect(r.openFillIds).toEqual(['x']);
+  });
+
+  it('reports the fills of positions that are still open and of stock sales with no opening fill', () => {
+    const r = buildEpisodes([
+      fill({ tradeId: 'o1', side: 'BUY', quantity: 5, price: 100, time: '2026-12-01T04:00:00.000Z', symbol: 'TCS' }),
+      fill({ tradeId: 's1', side: 'SELL', quantity: 5, price: 100, time: '2026-12-01T04:00:00.000Z', symbol: 'ITC' }),
+    ]);
+    expect(r.openFillIds).toEqual(['o1']);
+    expect(r.unmatchedFillIds).toEqual(['s1']);
+  });
+});

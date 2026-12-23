@@ -1,5 +1,5 @@
-// Bundles the Web Function and the Event Function and writes deterministic zips + sha256 into dist/.
-// Usage: node scripts/build.mjs   (prints {"web":{...},"events":{...}} on the last line)
+// Bundles the API function and the Event Function and writes deterministic zips + sha256 into dist/.
+// Usage: node scripts/build.mjs   (prints {"api":{...},"events":{...}} on the last line)
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,7 +12,7 @@ const dist = join(root, 'dist');
 rmSync(dist, { recursive: true, force: true });
 
 const targets = {
-  web: { entry: 'src/app/server.ts' },
+  api: { entry: 'src/app/lambda.ts' },
   events: { entry: 'src/app/events.ts' },
 };
 
@@ -27,7 +27,7 @@ for (const [name, { entry }] of Object.entries(targets)) {
     platform: 'node',
     target: 'node24',
     format: 'cjs',
-    // The AWS SDK v3 stays bundled on purpose: the Web Function runtime does not document a provided SDK version to pin to.
+    // The AWS SDK v3 stays bundled on purpose: the runtime-provided SDK version is not pinned.
     minify: true,
     sourcemap: 'linked',
     legalComments: 'none',

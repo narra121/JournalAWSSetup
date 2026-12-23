@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mockClient } from 'aws-sdk-client-mock';
-import { DynamoDBDocumentClient, PutCommand, QueryCommand, BatchWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, PutCommand, QueryCommand, BatchWriteCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { S3Client, PutObjectCommand, CopyObjectCommand } from '@aws-sdk/client-s3';
 import type { APIGatewayProxyEventV2 } from 'aws-lambda';
 
@@ -598,8 +598,8 @@ describe('create-trade handler', () => {
     const body = JSON.parse(res.body);
     expect(body.data.created).toBe(1);
     expect(body.data.skipped[0]).toMatchObject({ index: 0, tradeId: 'old', reason: 'idempotent_duplicate' });
-    const written = ddbMock.commandCalls(BatchWriteCommand)[0].args[0].input.RequestItems!['test-trades'][0].PutRequest!.Item!;
-    expect(written).toMatchObject({ externalId: 'B', importSource: 'dhan', fees: 3, idempotencyKey: 'new-2--1' });
+    const written = ddbMock.commandCalls(TransactWriteCommand)[0].args[0].input.TransactItems!.at(-1)!.Put!.Item!;
+    expect(written).toMatchObject({ externalId: 'B', importSource: 'dhan', fees: 3, idempotencyKey: 'new-2--1', ingestKeys: ['new-2'] });
   });
 
   it('stores tags and rejects more than 10 or longer than 24 characters', async () => {

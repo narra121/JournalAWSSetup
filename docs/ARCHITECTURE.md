@@ -12,26 +12,28 @@ values (routes, limits, prices and table names are not copied here).
 
 ```
 Browser
-  -> CloudFront distribution (api.tradequt.com / api-dev.tradequt.com), OAC signs the request with SigV4
-  -> Lambda Web Function  <StageName>-api, endpoint "live"  (one Hono app, bundle of src/app/server.ts)
+  -> CloudFront distribution (api.tradequt.com / api-dev.tradequt.com), adds the `x-origin-verify` secret header
+  -> Lambda function URL of <StageName>-api  (one Hono app, bundle of src/app/lambda.ts, response streaming)
   -> src/app/app.ts  createApp()
   -> route handler
 ```
 
 | Hop | Where it is defined | Notes |
 |---|---|---|
-| CloudFront | `ApiDistribution`, `ApiCachePolicy`, `ApiResponseHeadersPolicy`, `ApiOAC` in `template.yaml` | Default behavior plus a `/v1/chat/*` behavior with compression off (streamed chat). Origin read timeout 60 s. The cache policy has TTL 0 (nothing is cached) and forwards `Authorization` and `CloudFront-Viewer-Country`. |
-| Web Function | `ApiWebFunction`, `ApiRevision`, `ApiEndpoint` in `template.yaml` | Runtime nodejs24.x, timeout 58 s (just under CloudFront's 60 s), throttle and max environments set on `ApiEndpoint`. A code change makes a new revision; `ApiEndpoint` sends 100 % of traffic to it. |
-| Server entry | `src/app/server.ts` | Starts Hono with `@hono/node-server`. On Lambda it binds the address in `AWS_LAMBDA_HTTP_ENDPOINT`; locally it binds `127.0.0.1:$PORT` (default 3001). It passes `featureRoutes` from `src/features/index.ts` to `createApp`. |
+| CloudFront | `ApiDistribution`, `ApiCachePolicy`, `ApiResponseHeadersPolicy`, `ApiViewerRequestFunction` in `template.yaml` | Default behavior plus a `/v1/chat/*` behavior with compression off (streamed chat). Origin read timeout 60 s. The origin is the function URL with no OAC (see the API Function row), and `OriginCustomHeaders` adds `x-origin-verify`. `ApiViewerRequestFunction` (a CloudFront Function; 2M invocations a month are free) deletes the client's `X-Forwarded-For`, because the function URL keeps only the first entry of that header and a client could otherwise choose the IP that `viewerIp` (`src/app/http/adapter.ts`) hands to the rate limits. The cache policy has TTL 0 (nothing is cached) and forwards `Authorization` and `CloudFront-Viewer-Country`. |
+| API Function | `ApiFunction` (`AWS::Serverless::Function`, with its function URL `ApiFunctionUrl`), `ApiFunctionRole`, `ApiLogGroup` in `template.yaml` | One regular Lambda function serves every route: nodejs24.x, arm64, 512 MB, timeout 58 s (just under CloudFront's 60 s), `InvokeMode: RESPONSE_STREAM` (chat sends server-sent events). Always-free tier only: no API Gateway, no provisioned or reserved concurrency. A regular function serves one request per instance, so concurrency is the account limit (1000, Service Quotas `L-B99A9384`), shared with the Event Function; over it Lambda answers 429 (`TooManyRequestsException`). A code change is `update-function-code`; there are no revisions to re-weight. |
+| Function URL auth | `FunctionUrlConfig.AuthType: NONE` on `ApiFunction`; `ORIGIN_VERIFY` and `OriginCustomHeaders` in `template.yaml`; `requireOrigin` in `src/app/http/origin.ts` | With `AWS_IAM` and an OAC, CloudFront signs the origin request and Lambda rejects POST/PUT bodies that arrive without `x-amz-content-sha256`, which the web app, the NinjaTrader/Quantower add-ons and API-key clients do not send; OAC also replaces the `Authorization` header. So the URL is public and the app checks the secret CloudFront adds (the stack id's GUID, the same value in `ORIGIN_VERIFY` on the function): any other caller gets 403 `FORBIDDEN` before auth runs. Real users and clients are authenticated by the app as before (Cognito JWT, API key, admin token). |
+| Server entry | `src/app/lambda.ts` (deployed) and `src/app/server.ts` (local) | `lambda.ts` exports `handler = streamHandle(createApp(...))` from `hono/aws-lambda`; `server.ts` starts Hono with `@hono/node-server` on `127.0.0.1:$PORT` (default 3001). Both pass `featureRoutes` from `src/features/index.ts` to `createApp`. |
 | App | `src/app/app.ts` | Builds the middleware chain and mounts every route. |
 
 ### Middleware order (`src/app/app.ts`)
 
 Global, for every request:
 
-1. `requestLog` (`src/app/http/log.ts`): sets `requestId` (header `lambda-web-request-id`, else a UUID), adds `x-request-id` to the response, defaults `Cache-Control: no-store`, writes one JSON access-log line.
+1. `requestLog` (`src/app/http/log.ts`): sets `requestId` (the Lambda `awsRequestId`, else a UUID locally), adds `x-request-id` to the response, defaults `Cache-Control: no-store`, writes one JSON access-log line.
 2. `apiGatewayCors` (`src/app/http/cors.ts`): allowed origins come from `ALLOWED_ORIGINS`; answers `OPTIONS` with 204. Keep its header lists in step with `ApiResponseHeadersPolicy` in `template.yaml` (a comment in the file says so).
 3. `errorContract` (`src/app/http/errors.ts`): rewrites every response with status >= 400 (except event streams) into the error body of the README "Error contract". Unknown routes use `notFound` and thrown errors use `onError` (500 with `requestId`).
+4. `requireOrigin` (`src/app/http/origin.ts`), only when `createApp` gets `originSecret` (`lambda.ts` passes `ORIGIN_VERIFY`): 403 unless the request carries `x-origin-verify` with that value. Not set locally or in tests.
 
 Per route, by auth group (`AuthGroup` in `src/app/routes.ts`):
 
@@ -39,6 +41,7 @@ Per route, by auth group (`AuthGroup` in `src/app/routes.ts`):
 |---|---|
 | `public` | none (`POST /v1/errors/report` adds `optionalUser`) |
 | `admin` | `requireAdmin` (`src/app/auth/admin.ts`) |
+| `apiKey` (`FeatureRoute.auth: 'apiKey'`, only `/v1/ingest`) | `requireApiKey('ingest')` (`src/app/auth/apiKey.ts`; `Authorization: Bearer tq_live_...` or `X-Api-Key`, sha256 lookup in `ApiKeys`; every rejection is 401 `INVALID_API_KEY`) -> `apiKeyRateLimit()` (60 requests a minute per key) -> `withEntitlements` -> handler. No `readOnlyGuard`: a lapsed plan answers 402 `PLAN_REQUIRED` from the route. |
 | `cognito` | `signedIn()` in `app.ts` = `requireUser` (`src/app/auth/cognito.ts`) -> `userRateLimit` (`src/app/http/rate-limit.ts`) -> `withEntitlements` -> `readOnlyGuard` (both in `src/app/billing/middleware.ts`) |
 
 After that, a route's own `extra` middleware runs (`metered(feature)` for AI quotas, `advancedAnalyticsGate` for `GET /v1/stats`), then the handler.
@@ -49,7 +52,7 @@ After that, a route's own `extra` middleware runs (`metered(feature)` for AI quo
 |---|---|---|
 | `LEGACY_ROUTES` table (method, path in API Gateway notation, auth group, handler, optional `extra`) | `src/app/routes.ts` | Handlers under `src/handlers/<route>/app.ts`: trades, accounts, goals, rules, options, user, auth, subscriptions, payments webhook, images, admin. |
 | `app.route('/v1', ...)` and `app.use(path, ...signedIn())` | `src/app/app.ts` | App modules under `src/app/<module>/routes.ts`: account (`src/app/account`), billing and `/me` (`src/app/billing`), goals history (`src/app/goals`), uploads (`src/app/uploads`), journal (`src/app/journal`). |
-| `featureRoutes` array | `src/features/index.ts` | Feature sub-apps mounted at `/v1<basePath>` behind `signedIn()`: import, insights (with focus), chat, reports, analysis. |
+| `featureRoutes` array | `src/features/index.ts` | Feature sub-apps mounted at `/v1<basePath>` behind `signedIn()`: import, insights (with focus), chat, reports, analysis, sync (`/sync`, signed-in) and ingest (`/ingest`, API key). |
 
 The adapter (`src/app/http/adapter.ts`) lets a `src/handlers/*` function run unchanged: `lambdaRoute` builds an API Gateway HTTP API v2 event from the Hono request (`toApiGatewayEvent`: lower-cased headers, `pathParameters` from the route, text bodies as strings and other bodies base64, verified claims placed in `requestContext.authorizer.jwt.claims`), calls the handler, and `fromLambdaResult` turns the `{ statusCode, headers, body }` result back into a response.
 
@@ -68,7 +71,7 @@ Shared logic that more than one of these needs goes in `src/shared/` (section 6)
 `bun run dev` runs `bun --watch src/app/server.ts`: the same Hono app and the same features as Lambda, on `http://127.0.0.1:3001/v1/...`.
 
 - It talks to the real deployed dev tables, buckets and SSM parameters, so it needs AWS credentials (`AWS_PROFILE=personal`, region us-east-1).
-- Copy `.env.example` and fill it in. Env var names mirror `EnvironmentVariables` of `ApiRevision` in `template.yaml`. The bucket names, `USER_POOL_ID` and `USER_POOL_CLIENT_ID` come from the stack outputs (`bun run outputs:dev`).
+- Copy `.env.example` and fill it in. Env var names mirror `Environment.Variables` of `ApiFunction` in `template.yaml`. The bucket names, `USER_POOL_ID` and `USER_POOL_CLIENT_ID` come from the stack outputs (`bun run outputs:dev`).
 - The physical table names are `<Table>-<StageName>` with `StageName` = `tradequt-dev` (for example `Accounts-tradequt-dev`, `Trades-tradequt-dev-v1`; check with `aws dynamodb list-tables`). The sample values in `.env.example` (`Accounts-dev` and so on) do not match the deployed names: use the real ones.
 - `STAGE_NAME` is `dev` or `prod` (the template's `Environment` parameter), not the `tradequt-dev` stack name. Stripe SSM paths are built from it (`/tradequt/<STAGE_NAME>/stripe/...`).
 - `RATE_LIMIT_TABLE` unset turns the per-user request limit off (`userRateLimit`).
@@ -139,11 +142,13 @@ Physical name = `<Table>-<StageName>` (Trades: `Trades-<StageName>-<ApiVersion>`
 | `SavedOptionsTable` | `SAVED_OPTIONS_TABLE` | `userId` | | Saved symbols, setups and other dropdown values | options handlers, `update-stats` |
 | `SubscriptionsTable` | `SUBSCRIPTIONS_TABLE` | `userId` | | Plan state: trial dates, Stripe ids and status, `plansVersion`, e-mail markers | `src/app/billing/*`, Stripe handlers, `lifecycle-emails`, admin handlers |
 | `AiDataTable` | `AI_DATA_TABLE` | `userId` / `sk` | | Rows by sort-key prefix: `INSIGHT#`, `CHAT#`, `MSG#`, `IMPORT#` (features) and `DAYNOTE#` (journal) | `src/features/store.ts`, `src/app/journal/routes.ts` |
+| `IngestTable` | `INGEST_TABLE` | `userId` / `key` | Sparse GSI `pull-due-gsi` (`pullShard`, `nextPollAt`, keys only): server-pull connections due to poll | The sync ledger: `imp\|...` and `fill\|...` dedup keys (state `active`, `deleted`, `discarded`; owner `tradeId`; channel), `CONN#<ref>` broker connections (server pulls add `route: 'pull'` and `cred`, the sealed broker token), `HELD#<id>` trades awaiting a decision, `OPENFILL#...` fills of a position still open | `src/features/sync/ledger.ts` (`saveKeyed`, `setKeysState`), `connections.ts`, `held.ts`, `ingestFills.ts`, `pull/` (`store.ts`, `poller.ts`), `src/shared/softDelete.ts`, bulk import in `create-trade`, account purge |
+| `ApiKeysTable` | `API_KEYS_TABLE` | `keyHash` | GSI `user-keys-gsi` (`userId`, `createdAt`, all attributes) | Sync API keys: sha256 hash, last four characters, name, `revokedAt`, `lastUsedAt` (written at most every 5 minutes); the secret is shown once and never stored | `src/features/sync/keys.ts`, `src/app/auth/apiKey.ts`, account purge |
 | `UsageTable` | `USAGE_TABLE` | `userId` / `sk` = `<YYYY-MM>#<feature>` | TTL `ttl` | Monthly quota counters | `src/app/billing/quota.ts` |
 
 The account also holds `InsightsCache-*` tables; they are not in `template.yaml` and no file in this repo references them.
 
-Both Lambda roles list their tables in `template.yaml`: `ApiFunctionRole` (all eleven) and the `EventFunction` policy (all except `Goals` and `AuthRateLimit`).
+Both Lambda roles list their tables in `template.yaml`: `ApiFunctionRole` (all thirteen) and the `EventFunction` policy (all except `Goals`, `AuthRateLimit` and `ApiKeys`). Both may also read `/tradequt/<Environment>/pullMasterKey`, the SSM SecureString holding the master key that seals stored broker tokens (create it before the first deploy of a stage; replacing its value makes every stored token unreadable).
 
 ### S3
 
@@ -174,6 +179,7 @@ No secret value is stored in this repo or in `template.yaml`. The template passe
 | `/tradequt/<env>/adConfig` | `AdConfigParamName` / `AD_CONFIG_PARAM` | `get-ad-config` and `admin-get-config` (read), `admin-update-config` (write; the web role has `ssm:PutParameter` on this one name) | Ad placement JSON |
 | `/tradequt/adminSecret`, `/tradequt/adminJwtSecret` (dev defaults; prod under `/tradequt/prod/`) | `AdminSecretParamName`, `AdminJwtSecretParamName` | `admin-login`, `admin-authorizer` | Admin password and JWT signing key |
 | `/tradequt/<env>/userPoolId` | env `USER_POOL_ID_PARAM` (Event Function) | `src/shared/email.ts` | Created by the stack (`UserPoolIdParam`); lets the Event Function look up a user's e-mail without a circular template reference |
+| `/tradequt/<env>/pullMasterKey` | env `PULL_MASTER_KEY_PARAM` (both functions) | `src/features/sync/pull/crypto.ts` (read once per container) | 32 random bytes, base64: the key sealing broker tokens for server pulls. Created by hand, not by the stack |
 
 ## 6. Domain modules
 
@@ -205,6 +211,8 @@ No secret value is stored in this repo or in `template.yaml`. The template passe
 | Goals and rules | `src/handlers/create-goal`, `update-goal`, `get-goals-progress`, `create-rule`, `update-rule`, `delete-rule`, `list-rules`, `get-rules-goals`; history in `src/app/goals/history.ts` | Progress is computed from `DailyStats`, not from trades. |
 | Journal day notes | `src/app/journal/routes.ts` | Stored in `AiData` under `DAYNOTE#<date>#<scope>`. |
 | Import (broker files) | `src/features/import/` | Parsers in `parsers/` are listed in `registry.ts` (`PARSERS`); `detect.ts` picks one. Zerodha, Upstox, Angel One and Groww are `makeFillParser` configs in `parsers/fills.ts` whose fills `roundtrip.ts` pairs FIFO; MT4/MT5 are in `parsers/mt.ts`; Dhan's Global Transaction Report (daily buy and sell totals per contract) is in `parsers/dhan.ts`. `service.ts` turns rows into trades (`computePnl` from `src/features/pnl`): charges listed in the file are kept (`chargesEstimated: false`), otherwise they are estimated (`charges/india.ts`). `xlsx.ts` reads UTF-8 and UTF-16 sheet parts. The fixtures are written by `fixtures/generate.mjs` in the brokers' real export layouts. The parse route consumes the `broker_import` quota. |
+| Sync (add-on ingest) | `src/features/sync/` | `ingestRoutes.ts` (`/v1/ingest/heartbeat`, `/trades`, API key) and `syncRoutes.ts` + `keysRoutes.ts` (`/v1/sync/*`, signed-in). Closed trades go through `ingestClosed.ts`, fills through `ingestFills.ts` (pairing by `buildEpisodes`, orphan and overlap holds, broker-plan charge estimate), both ending in `saveKeyed`: the trade and its ledger keys are one DynamoDB transaction, so two writers of one key create one trade. File import and delete/restore use the same ledger; the old `user-idempotency-gsi` is read only while `IngestBackfillDone` is not `true` (`scripts/backfill-ingest-ledger.mjs` fills the ledger from existing trades). |
+| Sync (server pulls) | `src/features/sync/pull/` | TradeQut fetches a user's fills from a broker API with a token the user pasted (Dhan, IBKR Flex, OANDA v20, Rithmic). `pullRoutes.ts` (`/v1/sync/pulls/connect`, `/:ref/token`, `/:ref/test`) verifies the token and creates a bound `route: 'pull'` connection; `crypto.ts` seals the credential (AES-256-GCM under the master key in `PULL_MASTER_KEY_PARAM`, with `{userId, connectionRef}` as associated data). The Event Function runs `{job:"sync-pull"}` every 15 minutes (`SyncPull` schedule): `poller.ts` reads `pull-due-gsi` for connections with `nextPollAt <= now`, calls the connector (`dhan.ts`, `ibkr.ts`, `oanda.ts`) and feeds `processFills` / `processClosed`, so ledger, held items and `lastError` behave as for add-ons. A run first claims the connection (`nextPollAt` moved 10 minutes ahead, conditional on the value it read), so overlapping runs cannot poll it twice, and its writes apply only while the connection is still `bound` with the same `cred.iv`, so a disconnect or a new token made during a poll is not overwritten. Requests time out after 20 s and a non-2xx answer is a retry, never an empty result. A refused token sets `needsToken` and stops scheduling; other failures back off 15 min x 2^n up to 4 h. Rithmic (`rithmic/`) logs in over R|Protocol (WebSocket + protobuf; `proto.json` is generated by `scripts/rithmic-proto.mjs` from the licensed kit, never the kit itself), reads fill history in 30-day windows, prices each contract with the point value from Rithmic's reference data (template 14, falling back to `POINT_VALUE` in `src/features/import/parsers/futuresFiles.ts`; option, spread and equity fills are rejected), polls once after the CME close (`schedule.ts`) and is shown only for the connect points in `RITHMIC_GATEWAYS`; `POST /v1/sync/pulls/:ref/sync` polls any pull connection at the next tick. Contract: CONTRACT.md sections 11 and 12 (TradeQut-Research/auto-import/build). |
 | P&L engine | `src/features/pnl/index.ts` | Same algorithm as the frontend's `TradeFlow/src/lib/pnl`; both test against the same `vectors.json`. |
 | Analysis | `src/features/analysis/` | `GET /v1/analysis`, what-if and query routes; no AI call. |
 | Insights, focus, chat | `src/features/insights/`, `focus/`, `chat/` | Store in `AiData` through `src/features/store.ts`. Insights use the `ai_insight` quota, chat `ai_chat`. |
@@ -234,12 +242,12 @@ No secret value is stored in this repo or in `template.yaml`. The template passe
 
 | What | Where |
 |---|---|
-| Web logs | CloudWatch group `/aws/lambda/web/<StageName>-api` (`bun run logs:dev`, `bun run logs:prod`). Retention is the `LogRetentionDays` parameter. |
+| API logs | CloudWatch group `/aws/lambda/<StageName>-api` (`bun run logs:dev`, `bun run logs:prod`). Retention is the `LogRetentionDays` parameter (`ApiLogGroup`). Lambda's text format puts a tab-separated `<time> <request id> <level>` prefix before each line, and each invocation adds `START`/`END`/`REPORT` lines (duration, billed duration, max memory, init duration). |
 | Event logs | CloudWatch group `/aws/lambda/<StageName>-events` |
 | Access log | One JSON line per request from `requestLog`: `msg: 'access'`, `requestId`, `method`, `route`, `status`, `ms`, `userId`. |
 | App logs | `makeLogger` (`src/shared/logger.ts`: JSON with `level`, `msg`, `requestId`, `userId`; `LOG_LEVEL` filters) and plain `console.log(JSON.stringify(...))`. AI calls log `ai_call` and `ai_unavailable` (`src/features/ai/log.ts`). |
-| Find one request | Every response carries `x-request-id`; a 500 body also has `requestId`. Search the web log group for it: `aws logs tail /aws/lambda/web/tradequt-dev-api --since 1h --filter-pattern '"<requestId>"'` (profile `personal`), or CloudWatch Logs Insights with `filter @message like "<requestId>"`. |
-| Alarms (SNS topic `<StageName>-alarms`, optional `AlarmEmail`) | `EventFunctionErrors-<StageName>`, `StatsDlqVisible-<StageName>`, `ApiCloudFront5xx-<StageName>`, `StripeWebhookFailed-<StageName>`, `GeminiErrors-<StageName>`, `AdminLoginFailed-<StageName>`. The last three come from log metric filters in the namespace `TradeQut/<StageName>`. |
+| Find one request | Every response carries `x-request-id`; a 500 body also has `requestId`. Search the API log group for it (`x-request-id` is the Lambda request id): `aws logs tail /aws/lambda/tradequt-dev-api --since 1h --filter-pattern '"<requestId>"'` (profile `personal`), or CloudWatch Logs Insights with `filter @message like "<requestId>"`. |
+| Alarms (SNS topic `<StageName>-alarms`, optional `AlarmEmail`) | `EventFunctionErrors-<StageName>`, `StatsDlqVisible-<StageName>`, `ApiCloudFront5xx-<StageName>`, `StripeWebhookFailed-<StageName>`, `GeminiErrors-<StageName>`, `AdminLoginFailed-<StageName>`. The last three come from log metric filters on `ApiLogGroup` in the namespace `TradeQut/<StageName>`; they use plain-text terms because of the line prefix above. |
 
 The `GeminiErrors` filter matches the text `gemini_error`. No file in `src/` writes that text (AI failures log `ai_unavailable`), so that alarm cannot fire until the filter or the log line is changed.
 
@@ -285,7 +293,7 @@ Steps and guards, in order:
 
 1. Prod without `--dry-run` and without `--confirm-prod` stops at once.
 2. Checks (unless `--skip-checks`): vitest, `tsc --noEmit`, `sam validate --lint`.
-3. `scripts/build.mjs`; the two zips are uploaded to the artifacts bucket (stack `tradequt-artifacts`, output `CodeBucketName`) under `web/<stage>/<sha256>.zip` and `events/<stage>/<sha256>.zip`, and the template under `templates/<stage>/`. The S3 version ids become the `WebCodeVersion` and `EventsCodeVersion` parameters.
+3. `scripts/build.mjs`; the two zips are uploaded to the artifacts bucket (stack `tradequt-artifacts`, output `CodeBucketName`) under `api/<stage>/<sha256>.zip` and `events/<stage>/<sha256>.zip`, and the template under `templates/<stage>/`. The S3 version ids become the `ApiCodeVersion` and `EventsCodeVersion` parameters.
 4. `--param` keys must be declared by the template and cannot be the five code parameters the script sets. All other parameters keep their previous value. On dev the script also sets `ProdUserPoolId`, `ProdUserPoolClientId` (from the prod stack) and `AppHost`.
 5. Prod only: `prodParamProblems` refuses (exit 4) unless `AlarmEmail` is an address and the admin, Stripe and ad-config parameter names start with `/tradequt/prod/`.
 6. The final parameter table (value and source; NoEcho values masked) is printed, then a CloudFormation change set is created.
@@ -306,7 +314,7 @@ Order across the whole site: backend, then frontend, then the CloudFront router 
 | `deploy.yml` | `Tests` workflow completed on `main` (only when it succeeded), or manual | `node scripts/deploy.mjs --stage dev` with AWS keys from repository secrets |
 | `deploy-prod-manual.yml` | manual only; input `confirm` must be `deploy-prod`; `params` is the list of `Key=Value` pairs; `dry_run` defaults to true | `deploy.mjs --stage prod` (`--dry-run` or `--confirm-prod`), checks out `main` |
 
-The feature branch `feat/web-function` is not on those triggers.
+The feature branches `feat/web-function` and `feat/single-lambda-api` are not on those triggers.
 
 ## 10. Making changes
 
@@ -345,7 +353,7 @@ Checks to run at the end of every recipe (from the repo root): `bun run test`, `
 1. Write the module under `src/handlers/<job>/app.ts` exporting a function (plain, with injected dependencies if it calls AI).
 2. `src/app/events.ts`: add a branch. A schedule sends `{"job":"<name>"}`: add `if (event?.job === '<name>') return ...` before the final `throw`. For a new DynamoDB stream add a branch for its table ARN above the default (the default branch treats any other stream as the Trades stream).
 3. `template.yaml`, `EventFunction`, `Events`: add a `Schedule` event with `Schedule` (UTC) and `Input` JSON, or a `DynamoDB` event with `Stream`, `BatchSize`, `BisectBatchOnFunctionError`, `MaximumRetryAttempts`, `ReportBatchItemFailures` and an `OnFailure` destination like `TradesStream`. A new stream also needs `StreamSpecification` on that table.
-4. If the job touches a new resource, add its IAM statement to the `EventFunction` `Policies` and its env var to the `EventFunction` `Environment` (the Event Function does not get the Web Function's variables).
+4. If the job touches a new resource, add its IAM statement to the `EventFunction` `Policies` and its env var to the `EventFunction` `Environment` (the Event Function does not get the API Function's variables).
 5. Test: add a case to `src/app/__tests__/events.test.ts` and a test for the module.
 6. After the deploy run it once by hand: `aws lambda invoke --function-name tradequt-dev-events --cli-binary-format raw-in-base64-out --payload '{"job":"<name>"}' out.json` (profile `personal`), then read the Event log group.
 7. Checks: the common checks (`sam validate --lint` is needed).
@@ -353,7 +361,7 @@ Checks to run at the end of every recipe (from the repo root): `bun run test`, `
 ### d. Add a config value or secret via SSM
 
 1. `template.yaml` `Parameters`: add `<Name>ParamName` (a name, never a value). No default for anything that must differ per stage.
-2. Env var: add `<NAME>_PARAM: !Ref <Name>ParamName` to `EnvironmentVariables` of `ApiRevision` (and to `Environment` of `EventFunction` if the Event Function reads it).
+2. Env var: add `<NAME>_PARAM: !Ref <Name>ParamName` to `Environment.Variables` of `ApiFunction` (and to `Environment` of `EventFunction` if the Event Function reads it).
 3. IAM: add the parameter ARN to `ReadParameters` in `ApiFunctionRole` (and to the `ssm:GetParameter` list of the Event Function policy). A path under `/tradequt/<env>/stripe/` is already covered by a wildcard.
 4. Runtime: read it with `readParam(process.env.<NAME>_PARAM)` from `src/shared/stripe-config.ts` (15 minute cache, `null` when missing), or `ssmKey(...)` from `src/features/ai/core.ts` (one hour cache) for a key. Never log the value.
 5. Create the parameter yourself (`aws ssm put-parameter --type SecureString`, profile `personal`); never put the value in the repo.
@@ -374,7 +382,7 @@ Checks: the common checks; `GET /v1/subscriptions/plans` on dev; [runbooks/strip
 ### f. Add a DynamoDB table or GSI
 
 1. `template.yaml`: add the table with `DeletionPolicy: Retain`, `UpdateReplacePolicy: Retain`, pay-per-request and point-in-time recovery, named `<Table>-<StageName>` like its neighbours (`!Sub <Table>-${StageName}).
-2. Env var: add `<TABLE>_TABLE: !Ref <Table>` to `ApiRevision` and, if the Event Function needs it, to `EventFunction`.
+2. Env var: add `<TABLE>_TABLE: !Ref <Table>` to `ApiFunction` and, if the Event Function needs it, to `EventFunction`.
 3. IAM: add `!GetAtt <Table>.Arn` (and `/index/*` if it has a GSI) to the `Tables` statement of `ApiFunctionRole` and to the `EventFunction` policy.
 4. Deploy guard: adding a table is allowed. Anything that replaces or removes a table (changing its key schema or name) makes `scripts/deploy.mjs` exit 2. Adding a GSI is an in-place change, but DynamoDB allows one GSI change per update; deploy several one at a time. The Trades table name carries `ApiVersion` so a replacement is possible by bumping it; that is a data migration and needs its own plan.
 5. Backups: `scripts/backup.mjs` backs up every table in the stack by itself, so nothing to add. Update the table count in `docs/runbooks/operations.md`.

@@ -19,8 +19,8 @@
     "status:prod": "aws cloudformation describe-stacks --stack-name tradequt-prod --query \"Stacks[0].{StackStatus:StackStatus,LastUpdated:LastUpdatedTime}\"",
     "outputs:dev": "aws cloudformation describe-stacks --stack-name tradequt-dev --query \"Stacks[0].Outputs\"",
     "outputs:prod": "aws cloudformation describe-stacks --stack-name tradequt-prod --query \"Stacks[0].Outputs\"",
-    "logs:dev": "aws logs tail /aws/lambda/web/tradequt-dev-api --follow",
-    "logs:prod": "aws logs tail /aws/lambda/web/tradequt-prod-api --follow",
+    "logs:dev": "aws logs tail /aws/lambda/tradequt-dev-api --follow",
+    "logs:prod": "aws logs tail /aws/lambda/tradequt-prod-api --follow",
     "validate": "sam validate --lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -41,13 +41,16 @@
     "aws-jwt-verify": "^5.2.1",
     "hono": "^4.13.18",
     "jsonwebtoken": "^9.0.3",
+    "protobufjs": "^7",
     "stripe": "^17.7.0",
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "ws": "^8"
   },
   "devDependencies": {
     "@types/aws-lambda": "^8.10.164",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^24.19.2",
+    "@types/ws": "^8.18.2",
     "@typescript-eslint/eslint-plugin": "^7.18.0",
     "@typescript-eslint/parser": "^7.18.0",
     "@vitest/coverage-v8": "^4.1.11",

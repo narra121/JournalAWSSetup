@@ -166,7 +166,7 @@ describe('adapter', () => {
     });
     await app.request('/v1/things/42?a=1&a=2&b=x', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '1.2.3.4, 5.6.7.8', Authorization: 'Bearer t' },
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '1.2.3.4', Authorization: 'Bearer t' },
       body: '{"k":1}',
     });
     expect(event).toMatchObject({
@@ -195,8 +195,8 @@ describe('adapter', () => {
     expect(event.body).toBe(Buffer.from([1, 2, 3]).toString('base64'));
   });
 
-  it('takes the viewer IP as the second-to-last X-Forwarded-For entry', () => {
-    expect(viewerIp('9.9.9.9, 1.1.1.1, 2.2.2.2')).toBe('1.1.1.1');
+  it('takes the viewer IP as the first X-Forwarded-For entry', () => {
+    expect(viewerIp('1.1.1.1, 2.2.2.2')).toBe('1.1.1.1');
     expect(viewerIp('1.1.1.1')).toBe('1.1.1.1');
     expect(viewerIp(undefined, '8.8.8.8')).toBe('8.8.8.8');
   });

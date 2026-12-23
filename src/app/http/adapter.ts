@@ -7,11 +7,12 @@ export type LegacyHandler = (...args: any[]) => any;
 // API Gateway passes these bodies as text; everything else arrives base64-encoded with isBase64Encoded=true.
 const TEXT_CONTENT = /^(text\/|application\/(json|javascript|xml|x-www-form-urlencoded|[\w.+-]*\+(json|xml)))/i;
 
-/** Viewer IP: CloudFront appends the viewer to X-Forwarded-For, then Lambda appends the CloudFront address. */
+/**
+ * Viewer IP: `ApiViewerRequestFunction` drops the client's X-Forwarded-For, so CloudFront's own entry (the viewer) is the only one,
+ * and the function URL keeps just the first entry of the header.
+ */
 export function viewerIp(xff: string | undefined, fallback = ''): string {
-  const parts = (xff || '').split(',').map((s) => s.trim()).filter(Boolean);
-  if (parts.length >= 2) return parts[parts.length - 2];
-  return parts[0] || fallback;
+  return (xff || '').split(',')[0].trim() || fallback;
 }
 
 export async function toApiGatewayEvent(c: Context<AppEnv>, routeKey: string): Promise<any> {
@@ -49,7 +50,7 @@ export async function toApiGatewayEvent(c: Context<AppEnv>, routeKey: string): P
   const claims = c.get('claims');
   const requestId = c.get('requestId');
   const now = new Date();
-  const socketIp = (c.env as any)?.incoming?.socket?.remoteAddress || '';
+  const socketIp = (c.env as any)?.requestContext?.http?.sourceIp || (c.env as any)?.incoming?.socket?.remoteAddress || '';
 
   return {
     version: '2.0',

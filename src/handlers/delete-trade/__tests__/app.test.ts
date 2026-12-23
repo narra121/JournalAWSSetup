@@ -55,10 +55,10 @@ describe('delete-trade handler (soft delete)', () => {
     expect(s3Mock.commandCalls(DeleteObjectsCommand)).toHaveLength(0);
   });
 
-  it('moves the idempotency key aside so a re-import creates the trade again', async () => {
+  it('moves the idempotency key aside for the backfill and the pre-backfill duplicate check', async () => {
     ddbMock.on(GetCommand).resolves({ Item: { ...stored, idempotencyKey: 'k-1' } });
     await call(makeEvent('trade-abc'));
-    const input = ddbMock.commandCalls(UpdateCommand)[0].args[0].input;
+    const input = ddbMock.commandCalls(UpdateCommand).map((c) => c.args[0].input).find((i) => i.Key!.tradeId)!;
     expect(input.UpdateExpression).toContain('REMOVE #idem');
     expect(input.ExpressionAttributeValues![':idem']).toBe('k-1');
   });

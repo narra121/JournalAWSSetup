@@ -10,9 +10,9 @@ import { getValidator, formatErrors, envelope, errorResponse, ErrorCodes, errorF
 import { makeLogger } from '../../shared/logger';
 import { getUserId } from '../../shared/auth';
 import { tagsError } from '../../shared/tags';
-import { contractFields } from '../../shared/tradeFields';
-import { calcPnL } from '../../shared/utils/pnl';
+import { buildItem } from '../../shared/tradeItem';
 import { adoptUploads, copyImagesToTrade, ownsImageKey } from '../../shared/images';
+import { saveKeyed } from '../../features/sync/ledger';
 
 const TRADES_TABLE = process.env.TRADES_TABLE!;
 const IMAGES_BUCKET = process.env.IMAGES_BUCKET!;
@@ -20,68 +20,6 @@ const s3 = new S3Client({});
 
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 const MAX_IMAGES_PER_TRADE = 6;
-
-/** Shared risk/reward calculation for both bulk and single paths */
-function calculateRiskReward(t: { riskRewardRatio?: any; entryPrice?: any; exitPrice?: any; stopLoss?: any }): number | null {
-  const num = (v: any) => (v === undefined || v === null || v === '' ? null : Number(v));
-  const rr = num(t.riskRewardRatio);
-  if (rr != null) return rr;
-  const entry = num(t.entryPrice);
-  const exit = num(t.exitPrice);
-  if (entry != null && exit != null) {
-    const sl = num(t.stopLoss);
-    if (sl != null && sl !== entry) {
-      const risk = Math.abs(entry - sl);
-      const reward = Math.abs(exit - entry);
-      return risk > 0 ? Number((reward / risk).toFixed(4)) : 0;
-    }
-    return 0;
-  }
-  return null;
-}
-
-const num = (v: any) => (v === undefined || v === null || v === '' ? null : Number(v));
-
-/** The stored item of one account. P&L is the client's value, else the shared formula (undefined side or prices leave it null). */
-function buildItem(userId: string, t: any, o: { tradeId: string; accountId: string; images: any[]; now: string; idempotencyKey?: string }): any {
-  const entryPrice = num(t.entryPrice);
-  const exitPrice = num(t.exitPrice);
-  const quantity = Number(t.quantity);
-  const pnl = num(t.pnl) ?? (Number.isNaN(quantity) ? undefined : calcPnL({ side: t.side, entryPrice, exitPrice, quantity, contractMultiplier: t.contractMultiplier })) ?? null;
-  const item: any = {
-    userId,
-    tradeId: o.tradeId,
-    accountId: o.accountId || '-1',
-    symbol: t.symbol,
-    side: t.side,
-    quantity,
-    openDate: t.openDate,
-    closeDate: t.closeDate || null,
-    entryPrice,
-    exitPrice,
-    stopLoss: num(t.stopLoss),
-    takeProfit: num(t.takeProfit),
-    pnl,
-    riskRewardRatio: calculateRiskReward(t),
-    setupType: t.setupType || null,
-    marketCondition: t.marketCondition || null,
-    tradingSession: t.tradingSession || null,
-    tradeNotes: t.tradeNotes || null,
-    mistakes: Array.isArray(t.mistakes) ? t.mistakes : [],
-    lessons: Array.isArray(t.lessons) ? t.lessons : [],
-    newsEvents: Array.isArray(t.newsEvents) ? t.newsEvents : [],
-    outcome: t.outcome,
-    tags: Array.isArray(t.tags) ? t.tags : [],
-    brokenRuleIds: Array.isArray(t.brokenRuleIds) ? t.brokenRuleIds : [],
-    reviewed: t.reviewed === true,
-    ...contractFields(t),
-    images: o.images,
-    createdAt: o.now,
-    updatedAt: o.now,
-  };
-  if (o.idempotencyKey) item.idempotencyKey = `${o.idempotencyKey}-${item.accountId}`;
-  return item;
-}
 
 /** `accountIds`, else the singular `accountId`, else unassigned; each account once. */
 function requestedAccounts(t: any): string[] {
@@ -99,6 +37,16 @@ async function findByIdempotencyKey(userId: string, key: string, accountId: stri
   }));
   return res.Items?.[0];
 }
+
+/** Ledger key of an idempotency key for one account: as sent for a single account, the stored `<key>-<accountId>` form when one item targets several. */
+const ledgerKey = (idemKey: string, accountId: string, accountCount: number) => (accountCount === 1 ? idemKey : `${idemKey}-${accountId || '-1'}`);
+
+const MAX_EXTRA_KEYS = 1000;
+const keyList = (v: unknown, name: string): string[] => {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > MAX_EXTRA_KEYS || v.some((k) => typeof k !== 'string' || !k || k.length > 300)) throw new Error(`${name} must be a list of up to ${MAX_EXTRA_KEYS} keys`);
+  return v;
+};
 
 export const handler: ApiHandler = async (event) => {
   try {
@@ -134,12 +82,14 @@ export const handler: ApiHandler = async (event) => {
       if (itemsArr.length > MAX_BULK) { log.warn('bulk over limit', { count: itemsArr.length }); return errorResponse(400, ErrorCodes.VALIDATION_ERROR, `Too many items (max ${MAX_BULK})`); }
 
       const created: any[] = []; const skipped: any[] = []; const errors: any[] = [];
+      // Items that save through the ledger, with the item index and ledger keys they were built with.
+      const keyed = new Map<any, { index: number; keys: string[]; restoreDeleted: boolean }>();
       // Helper to process single trade definition
   const processOne = async (raw: any, index: number) => {
         try {
           if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Each item must be an object');
           // The idempotency key is not part of the trade schema; validate the rest like the single path does.
-          const { idempotencyKey, idemKey, ...t } = raw;
+          const { idempotencyKey, idemKey, fillKeys, mergedFrom, restoreDeleted, ...t } = raw;
           const validateItem = getValidator(tradeCreateSchema, 'tradeCreate');
           if (!validateItem(t)) throw new Error(formatErrors(validateItem.errors)[0]?.message ?? 'Invalid item');
           if (t.tags !== undefined) { const tagProblem = tagsError(t.tags); if (tagProblem) throw new Error(tagProblem); }
@@ -147,11 +97,13 @@ export const handler: ApiHandler = async (event) => {
             const idemKeyItem = idempotencyKey || idemKey || null;
             const requestedIds = requestedAccounts(t);
             let accountsToCreate = requestedIds;
+            const extraKeys = requestedIds.length === 1 ? [...keyList(fillKeys, 'fillKeys'), ...keyList(mergedFrom, 'mergedFrom')] : [];
             if (idemKeyItem) {
-              // Stored form is `<key>-<accountId>`; skip the accounts that already hold this trade.
+              // Stored form is `<key>-<accountId>`; skip the accounts that already hold this trade. The ledger decides
+              // at write time; the old index only covers trades saved before the ledger was backfilled.
               const missing: string[] = [];
               for (const accountId of requestedIds) {
-                const existingItem = await findByIdempotencyKey(userId, idemKeyItem, accountId);
+                const existingItem = process.env.INGEST_BACKFILL_DONE === 'true' ? undefined : await findByIdempotencyKey(userId, idemKeyItem, accountId);
                 if (existingItem) skipped.push({ index, tradeId: existingItem.tradeId, accountId, reason: 'idempotent_duplicate' });
                 else missing.push(accountId);
               }
@@ -207,7 +159,9 @@ export const handler: ApiHandler = async (event) => {
           for (const [i, accountId] of accountsToCreate.entries()) {
             const tradeId = i === 0 ? tradeIdLocal : uuid();
             const itemImages = i === 0 ? ownImages : await copyImagesToTrade(userId, ownImages, tradeId);
-            itemsToCreate.push(buildItem(userId, t, { tradeId, accountId, images: itemImages, now: nowLocal, idempotencyKey: idemKeyItem || undefined }));
+            const built = buildItem(userId, t, { tradeId, accountId, images: itemImages, now: nowLocal, idempotencyKey: idemKeyItem || undefined });
+            if (idemKeyItem) keyed.set(built, { index, keys: [ledgerKey(idemKeyItem, accountId, requestedIds.length), ...extraKeys], restoreDeleted: restoreDeleted === true });
+            itemsToCreate.push(built);
           }
 
           log.debug('bulk item prepared', { index, tradeId: tradeIdLocal, accountCount: itemsToCreate.length });
@@ -241,10 +195,27 @@ export const handler: ApiHandler = async (event) => {
         }
       }
 
+      // Keyed items: one transaction each, with their ledger keys.
+      const keyedItems = toWrite.filter((it) => keyed.has(it));
+      for (let i = 0; i < keyedItems.length; i += PARALLEL_BATCH) {
+        await Promise.all(keyedItems.slice(i, i + PARALLEL_BATCH).map(async (item) => {
+          const { index, keys, restoreDeleted } = keyed.get(item)!;
+          try {
+            const res = await saveKeyed(userId, item, keys, 'file', { restoreDeleted });
+            if (res.status === 'created') created.push({ ...item, ingestKeys: [...new Set(keys)] });
+            else skipped.push({ index, tradeId: res.tradeId, accountId: item.accountId, reason: res.status === 'duplicate' ? 'idempotent_duplicate' : 'deleted_earlier' });
+          } catch (err: any) {
+            log.error('bulk keyed write failed', { error: err?.message });
+            errors.push({ tradeId: item.tradeId, message: 'Write failed' });
+          }
+        }));
+      }
+
       // Batch write in chunks of 25; `created` lists only what reached the table.
       const CHUNK = 25;
-      for (let i = 0; i < toWrite.length; i += CHUNK) {
-        const slice = toWrite.slice(i, i + CHUNK);
+      const plain = toWrite.filter((it) => !keyed.has(it));
+      for (let i = 0; i < plain.length; i += CHUNK) {
+        const slice = plain.slice(i, i + CHUNK);
         let attempts = 0;
         let unprocessed = slice;
         let reason = 'Unprocessed after retries';

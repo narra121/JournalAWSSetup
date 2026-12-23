@@ -228,3 +228,22 @@ describe('India charges', () => {
     expect(totalCharges(c)).toBeCloseTo(c.brokerage + c.stt + c.exchange + c.sebi + c.stamp + c.gst, 2);
   });
 });
+
+describe('POST /parse with the ledger', () => {
+  it('marks a trade the ledger holds as deleted earlier and counts it', async () => {
+    const parsed = (await (await post(setup().app, '/parse', body('mt4.html'))).json()) as any;
+    const first = parsed.data.trades[0];
+    const key = importKey('acc1', first);
+    const states = new Map([[key, { state: 'deleted' as const, tradeId: 'T9' }]]);
+    const store = memoryStore();
+    const app = withUser(
+      importApp({ store, trades: tradeSource([]), now: () => new Date('2026-11-11T10:00:00Z'), ledger: { keyStates: async (_u, keys) => new Map(keys.filter((k) => states.has(k)).map((k) => [k, states.get(k)!])) } }),
+      'u1',
+      fakeQuota({ broker_import: 3 }).quota,
+    );
+    const res = (await (await post(app, '/parse', body('mt4.html', { accountId: 'acc1' }))).json()) as any;
+    expect(res.data.deletedEarlier).toBe(1);
+    expect(res.data.trades[0]).toMatchObject({ externalId: first.externalId, deletedEarlier: true });
+    expect(res.data.trades.slice(1).every((t: any) => !t.deletedEarlier)).toBe(true);
+  });
+});

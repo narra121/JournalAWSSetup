@@ -15,6 +15,9 @@ vi.mock('../../handlers/lifecycle-emails/app', () => ({
   defaultWeeklyDeps: async () => ({ generate: async () => ({ ok: false }) }),
 }));
 
+const pulls: any[] = [];
+vi.mock('../../features/sync/pull/poller', () => ({ runDuePulls: async (o: any) => (calls.push('sync-pull'), pulls.push(o), { due: 0, ok: 0, needsToken: 0, failed: 0, skipped: 0 }) }));
+
 const { handler } = await import('../events');
 
 beforeEach(() => {
@@ -50,6 +53,13 @@ describe('Event Function dispatcher', () => {
     await handler({ job: 'lifecycle-emails' });
     await handler({ job: 'weekly-insights' });
     expect(calls).toEqual(['lifecycle', 'weekly']);
+  });
+
+  it('routes the scheduled sync poll and gives it the time left in the invocation', async () => {
+    await handler({ job: 'sync-pull' }, { getRemainingTimeInMillis: () => 123_000 });
+    expect(calls).toEqual(['sync-pull']);
+    expect(pulls[0].msLeft()).toBe(123_000);
+    expect(pulls[0].deps.now()).toBeInstanceOf(Date);
   });
 
   it('rejects unknown events', async () => {

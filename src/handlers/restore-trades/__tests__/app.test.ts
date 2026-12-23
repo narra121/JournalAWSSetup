@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { mockClient } from 'aws-sdk-client-mock';
 
 vi.stubEnv('TRADES_TABLE', 'trades');
@@ -17,6 +17,7 @@ beforeEach(() => {
       : i.Key.tradeId === 'gone' ? {}
         : { Item: { userId: 'u1', tradeId: i.Key.tradeId, deletedAt: '2026-11-01T00:00:00Z', ttl: 1, deletedIdempotencyKey: i.Key.tradeId === 'imp' ? 'k-1' : undefined } });
   ddb.on(UpdateCommand).resolves({});
+  ddb.on(BatchGetCommand).resolves({ Responses: {} });
 });
 
 describe('restore-trades', () => {
@@ -28,7 +29,7 @@ describe('restore-trades', () => {
 
   it('clears deletedAt and the TTL, and puts the idempotency key back', async () => {
     await call(event({ tradeIds: ['imp'] }));
-    const input = ddb.commandCalls(UpdateCommand)[0].args[0].input;
+    const input = ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input).find((i) => i.Key!.tradeId)!;
     expect(input.UpdateExpression).toBe('SET #updatedAt = :now, #idem = :idem REMOVE #deletedAt, #ttl, #delIdem');
     expect(input.ExpressionAttributeValues![':idem']).toBe('k-1');
     expect(input.Key).toEqual({ userId: 'u1', tradeId: 'imp' });
