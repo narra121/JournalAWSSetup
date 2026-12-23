@@ -1406,6 +1406,8 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions:
         - !Ref AlarmTopic
+      OKActions:
+        - !Ref AlarmTopic
 
   StatsDlqAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -1423,6 +1425,8 @@ Resources:
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
       AlarmActions:
+        - !Ref AlarmTopic
+      OKActions:
         - !Ref AlarmTopic
 
   ApiCloudFront5xxAlarm:
@@ -1443,6 +1447,8 @@ Resources:
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
       AlarmActions:
+        - !Ref AlarmTopic
+      OKActions:
         - !Ref AlarmTopic
 
   StripeWebhookFailedFilter:
@@ -1470,6 +1476,8 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions:
         - !Ref AlarmTopic
+      OKActions:
+        - !Ref AlarmTopic
 
   GeminiErrorFilter:
     Type: AWS::Logs::MetricFilter
@@ -1495,6 +1503,8 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions:
+        - !Ref AlarmTopic
+      OKActions:
         - !Ref AlarmTopic
 
   # Plain-text terms, not a JSON pattern: Lambda's text log format puts a tab-separated `<time> <request id> <level>` prefix before each app log line, so `$.msg` never matches
@@ -1524,6 +1534,8 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions:
+        - !Ref AlarmTopic
+      OKActions:
         - !Ref AlarmTopic
 
   # ========================================================================
