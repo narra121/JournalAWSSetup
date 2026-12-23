@@ -56,6 +56,42 @@ describe('runLifecycleEmails', () => {
     expect(mail.text.toLowerCase()).not.toContain('keep access');
   });
 
+  it('the ending mail gives the price and the trade count, and sends a user with no trades to the import page', async () => {
+    ddb.on(ScanCommand).resolves({ Items: [
+      { userId: 'busy', status: 'trial', trialEnd: inDays(2.5) },
+      { userId: 'empty', status: 'trial', trialEnd: inDays(2.5) },
+    ] });
+    ddb.on(QueryCommand).callsFake((input) => ({ Count: input.ExpressionAttributeValues[':u'] === 'busy' ? 23 : 0 }));
+    await runLifecycleEmails(NOW);
+    const [busy, empty] = sendEmail.mock.calls.map((c) => c[0]);
+    expect(busy.text).toContain('Your journal has 23 trades.');
+    expect(busy.text).toContain('Pro is $4.99 a month or $49.99 a year (₹499 a month or ₹4,999 a year in India)');
+    expect(busy.text).not.toContain('/app/import');
+    expect(empty.text).toContain('You have not added a trade yet.');
+    expect(empty.text).toContain('https://tradequt.com/app/import');
+    expect(empty.html).toContain('href="https://tradequt.com/app/import"');
+  });
+
+  it('the ended mail counts the trades that are kept and gives the price', async () => {
+    ddb.on(ScanCommand).resolves({ Items: [{ userId: 'u', status: 'trial', trialEnd: inDays(-0.1) }] });
+    ddb.on(QueryCommand).resolvesOnce({ Count: 5, LastEvaluatedKey: { k: 1 } }).resolves({ Count: 2 });
+    await runLifecycleEmails(NOW);
+    const mail = sendEmail.mock.calls[0][0];
+    expect(mail.text).toContain('All 7 trades are safe');
+    expect(mail.text).toContain('Pro is $4.99 a month');
+  });
+
+  it('still sends the mail, without a count, when the trades cannot be counted', async () => {
+    ddb.on(ScanCommand).resolves({ Items: [{ userId: 'u', status: 'trial', trialEnd: inDays(2.5) }] });
+    ddb.on(QueryCommand).rejects(new Error('throttled'));
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect((await runLifecycleEmails(NOW)).trialEnding).toBe(1);
+    const mail = sendEmail.mock.calls[0][0];
+    expect(mail.text).not.toContain('Your journal has');
+    expect(mail.text).not.toContain('not added a trade');
+    spy.mockRestore();
+  });
+
   it('marks each mail so a rerun does not send it twice', async () => {
     ddb.on(ScanCommand).resolves({ Items: [{ userId: 'u', status: 'trial', trialEnd: inDays(2.5) }] });
     ddb.on(UpdateCommand).rejects(Object.assign(new Error('c'), { name: 'ConditionalCheckFailedException' }));

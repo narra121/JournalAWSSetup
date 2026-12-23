@@ -56,6 +56,32 @@ async function mailUser(userId: string, build: (to: string) => Mail): Promise<bo
 }
 
 /** True when the user has at least one trade that is not soft-deleted. */
+/** Trades in the journal (deleted ones left out); null when the count could not be read, so a mail still goes out without it. */
+async function countTrades(userId: string): Promise<number | null> {
+  try {
+    let total = 0;
+    let lastKey: Record<string, any> | undefined;
+    do {
+      const res = await ddb.send(
+        new QueryCommand({
+          TableName: process.env.TRADES_TABLE!,
+          KeyConditionExpression: 'userId = :u',
+          FilterExpression: 'attribute_not_exists(deletedAt)',
+          ExpressionAttributeValues: { ':u': userId },
+          Select: 'COUNT',
+          ExclusiveStartKey: lastKey,
+        }),
+      );
+      total += res.Count ?? 0;
+      lastKey = res.LastEvaluatedKey;
+    } while (lastKey);
+    return total;
+  } catch (err: any) {
+    console.error(JSON.stringify({ msg: 'lifecycle_trade_count_failed', userId, error: err.message }));
+    return null;
+  }
+}
+
 async function hasTrades(userId: string): Promise<boolean> {
   let lastKey: Record<string, any> | undefined;
   do {
@@ -121,11 +147,13 @@ export async function runLifecycleEmails(now: Date = new Date()): Promise<Lifecy
     try {
       if (msLeft > 2 * DAY && msLeft <= 3 * DAY) {
         if (await claim(sub.userId, 'trialEndingEmailFor', sub.trialEnd)) {
-          if (await mailUser(sub.userId, (to) => trialEndingMail(to, sub.trialEnd.slice(0, 10)))) result.trialEnding++;
+          const trades = await countTrades(sub.userId);
+          if (await mailUser(sub.userId, (to) => trialEndingMail(to, sub.trialEnd.slice(0, 10), trades))) result.trialEnding++;
         }
       } else if (msLeft <= 0 && msLeft > -2 * DAY) {
         if (await claim(sub.userId, 'trialEndedEmailFor', sub.trialEnd)) {
-          if (await mailUser(sub.userId, (to) => trialEndedMail(to))) result.trialEnded++;
+          const trades = await countTrades(sub.userId);
+          if (await mailUser(sub.userId, (to) => trialEndedMail(to, trades))) result.trialEnded++;
         }
       }
       if (await sendGettingStarted(sub, now)) result.gettingStarted++;
