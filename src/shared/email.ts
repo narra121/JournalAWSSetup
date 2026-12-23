@@ -146,27 +146,42 @@ export function weekReviewMail(to: string): Mail {
   );
 }
 
-export function trialEndingMail(to: string, endsOn: string): Mail {
+/** Pro's list prices, as get-subscription-plans and scripts/stripe/lib.mjs set them; checkout picks the currency by country. */
+export const PRO_PRICE_SENTENCE = 'Pro is $4.99 a month or $49.99 a year (₹499 a month or ₹4,999 a year in India), and you can cancel any time.';
+
+const tradesSentence = (n: number) => `Your journal has ${n} ${n === 1 ? 'trade' : 'trades'}.`;
+
+/**
+ * Three days before the trial ends. `tradeCount` (null when unknown) shapes the middle: a user with trades hears what
+ * they keep with Pro, a user with none is sent to the import page while the trial still lets them try it.
+ */
+export function trialEndingMail(to: string, endsOn: string, tradeCount: number | null = null): Mail {
   const url = `${appUrl()}/app/billing`;
+  const importUrl = `${appUrl()}/app/import`;
+  const empty = tradeCount === 0;
+  const middle = empty
+    ? `You have not added a trade yet. Import the file your broker or MetaTrader exports and see your net P&L and what each broken rule cost before the trial ends.`
+    : `${tradeCount ? `${tradesSentence(tradeCount)} ` : ''}With Pro you keep adding trades, and analytics, AI reports and chat keep working on them.`;
   return {
     to,
     subject: 'Your TradeQut free trial ends in 3 days',
-    text: `Your free trial ends on ${endsOn}. After that your journal is read-only: you can view and export your trades, but not add, edit or delete them. Upgrade to Pro to keep everything working.\n\nPlans and billing: ${url}\n\n${TRANSACTIONAL_FOOTER}`,
+    text: `Your free trial ends on ${endsOn}. After that your journal is read-only: you can view and export your trades, but not add, edit or delete them.\n\n${middle}\n\n${PRO_PRICE_SENTENCE}\n\n${empty ? `Import your trades: ${importUrl}\n` : ''}Plans and billing: ${url}\n\n${TRANSACTIONAL_FOOTER}`,
     html: layout(
-      `<h2>Your free trial ends on ${endsOn}</h2><p>After that your journal is read-only: you can view and export your trades, but not add, edit or delete them. Upgrade to Pro to keep everything working.</p><p><a href="${url}">See plans</a></p>`,
+      `<h2>Your free trial ends on ${endsOn}</h2><p>After that your journal is read-only: you can view and export your trades, but not add, edit or delete them.</p><p>${escapeHtml(middle)}</p><p>${escapeHtml(PRO_PRICE_SENTENCE)}</p>${empty ? `<p><a href="${importUrl}">Import your trades</a></p>` : ''}<p><a href="${url}">See plans</a></p>`,
       TRANSACTIONAL_FOOTER,
     ),
   };
 }
 
-export function trialEndedMail(to: string): Mail {
+export function trialEndedMail(to: string, tradeCount: number | null = null): Mail {
   const url = `${appUrl()}/app/billing`;
+  const kept = tradeCount ? `All ${tradeCount} ${tradeCount === 1 ? 'trade is' : 'trades are'} safe` : 'All your trades are safe';
   return {
     to,
     subject: 'Your TradeQut free trial has ended',
-    text: `Your journal is now read-only. All your trades are safe, and you can still view and export them. What changed: adding, editing and deleting trades, imports, notes, rules, AI reports and chat need Pro. Upgrade to Pro: ${url}\n\n${TRANSACTIONAL_FOOTER}`,
+    text: `Your journal is now read-only. ${kept}, and you can still view and export them. What changed: adding, editing and deleting trades, imports, notes, rules, AI reports and chat need Pro. Upgrading brings everything back at once.\n\n${PRO_PRICE_SENTENCE}\n\nUpgrade to Pro: ${url}\n\n${TRANSACTIONAL_FOOTER}`,
     html: layout(
-      `<h2>Your journal is now read-only</h2><p>All your trades are safe, and you can still view and export them. Adding, editing and deleting trades, imports, notes, rules, AI reports and chat need Pro.</p><p><a href="${url}">Upgrade to Pro</a></p>`,
+      `<h2>Your journal is now read-only</h2><p>${kept}, and you can still view and export them. Adding, editing and deleting trades, imports, notes, rules, AI reports and chat need Pro. Upgrading brings everything back at once.</p><p>${escapeHtml(PRO_PRICE_SENTENCE)}</p><p><a href="${url}">Upgrade to Pro</a></p>`,
       TRANSACTIONAL_FOOTER,
     ),
   };
