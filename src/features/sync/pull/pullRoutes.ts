@@ -22,6 +22,8 @@ export interface PullRouteOptions {
 }
 
 const SYNC_NOW_MIN_GAP_MS = 5 * 60_000;
+/** Rithmic asks apps not to poll its servers at short intervals, so a manual Rithmic sync waits an hour after the last one. */
+const RITHMIC_SYNC_NOW_MIN_GAP_MS = 60 * 60_000;
 
 const str = (v: unknown, pattern: RegExp): string | undefined => (typeof v === 'string' && pattern.test(v.trim()) ? v.trim() : undefined);
 const TOKEN = /^\S{8,4000}$/;
@@ -215,8 +217,12 @@ export function pullApp({ now = () => new Date(), fetch: fetchFn = fetch, master
     const conn = await pullConnection(c, userId, c.req.param('ref'));
     if (conn instanceof Response) return conn;
     if (conn.needsToken) return fail(c, 400, 'VALIDATION_ERROR', 'Paste a new token before syncing.');
-    const waitMs = conn.lastPolledAt ? Date.parse(conn.lastPolledAt) + SYNC_NOW_MIN_GAP_MS - now().getTime() : 0;
-    if (waitMs > 0) return fail(c, 429, 'RATE_LIMITED', 'This connection was synced a moment ago. Try again in a few minutes.', { retryAfter: Math.ceil(waitMs / 1000) });
+    const gapMs = conn.platform === 'rithmic' ? RITHMIC_SYNC_NOW_MIN_GAP_MS : SYNC_NOW_MIN_GAP_MS;
+    const waitMs = conn.lastPolledAt ? Date.parse(conn.lastPolledAt) + gapMs - now().getTime() : 0;
+    if (waitMs > 0) {
+      const message = conn.platform === 'rithmic' ? 'This Rithmic connection synced less than an hour ago. Try again later.' : 'This connection was synced a moment ago. Try again in a few minutes.';
+      return fail(c, 429, 'RATE_LIMITED', message, { retryAfter: Math.ceil(waitMs / 1000) });
+    }
     await schedule(userId, conn.connectionRef, now().toISOString());
     return ok(c, { connection: toConnectionView((await getConnection(userId, conn.connectionRef))!) });
   });

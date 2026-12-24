@@ -285,18 +285,31 @@ describe('POST /sync/pulls/:ref/sync', () => {
     expect(conn(c.connectionRef).nextPollAt).toBe(NOW);
   });
 
-  it('429 RATE_LIMITED with retryAfter when the last poll was under 5 minutes ago', async () => {
+  it('429 RATE_LIMITED with retryAfter when a Rithmic connection last polled under an hour ago', async () => {
     fake.put(TABLES.INGEST_TABLE, { ...conn(), nextPollAt: '2026-12-03T22:20:00.000Z', lastPolledAt: '2026-12-02T09:57:00.000Z' });
     const r = await sync();
     expect(r.status).toBe(429);
     expect(r.body.errorCode).toBe('RATE_LIMITED');
-    expect(r.body.error.retryAfter).toBe(120);
+    expect(r.body.error.retryAfter).toBe(57 * 60);
     expect(conn().nextPollAt).toBe('2026-12-03T22:20:00.000Z');
   });
 
-  it('is allowed at exactly 5 minutes', async () => {
-    fake.put(TABLES.INGEST_TABLE, { ...conn(), lastPolledAt: '2026-12-02T09:55:00.000Z' });
+  it('is allowed for Rithmic at exactly an hour', async () => {
+    fake.put(TABLES.INGEST_TABLE, { ...conn(), lastPolledAt: '2026-12-02T09:00:00.000Z' });
     expect((await sync()).status).toBe(200);
+  });
+
+  it('keeps the 5-minute gap for other pull platforms', async () => {
+    const c = await putPullConnection({
+      userId: 'u1', platform: 'dhan', brokerServer: 'dhan', brokerAccount: '1000000132', brokerName: 'Dhan', accountCurrency: 'INR', accountId: 'a', accountName: 'D', backfillFrom: null,
+      credential: { clientId: '1000000132', accessToken: 'tok' }, tokenExpiresAt: null, now: new Date(NOW), masterKey,
+    });
+    fake.put(TABLES.INGEST_TABLE, { ...conn(c.connectionRef), lastPolledAt: '2026-12-02T09:57:00.000Z' });
+    const r = await sync(c.connectionRef);
+    expect(r.status).toBe(429);
+    expect(r.body.error.retryAfter).toBe(120);
+    fake.put(TABLES.INGEST_TABLE, { ...conn(c.connectionRef), lastPolledAt: '2026-12-02T09:55:00.000Z' });
+    expect((await sync(c.connectionRef)).status).toBe(200);
   });
 
   it('409 CONNECTION_DISCONNECTED when disconnected', async () => {
